@@ -128,6 +128,7 @@ def _open_target(target: str) -> None:
         ["cmd", "/c", "start", "", target],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW,
     )
 
 
@@ -366,6 +367,7 @@ class LocalActionRouter:
             check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
         )
 
     async def _classify_natural_action(self, text: str) -> dict | None:

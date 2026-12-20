@@ -108,15 +108,23 @@ class GlobalHotkeyListener:
         self._thread_id = int(kernel32.GetCurrentThreadId())
         hotkey_id = 1
 
-        if not user32.RegisterHotKey(None, hotkey_id, self._mods, self._vk):
-            log.warning(
-                "Could not register global hotkey '%s' (already in use by another app).",
-                self.hotkey_spec,
-            )
+        candidates = [self.hotkey_spec, "ctrl+alt+x", "ctrl+shift+q", "alt+shift+x", "f9"]
+        registered_spec: str | None = None
+        for spec in candidates:
+            try:
+                mods, vk = parse_hotkey(spec)
+            except ValueError:
+                continue
+            if user32.RegisterHotKey(None, hotkey_id, mods, vk):
+                registered_spec = spec
+                break
+
+        if registered_spec is None:
+            log.warning("Could not register any global stop hotkey (all candidates in use).")
             self._ready.set()
             return
 
-        log.info("Global stop hotkey active: %s", self.hotkey_spec.upper())
+        log.info("Global stop hotkey active: %s", registered_spec.upper())
         self._ready.set()
         msg = wintypes.MSG()
         try:

@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import shutil
+import subprocess
 import sys
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -134,12 +135,14 @@ class MuseCliBridge(MuseBridge):
         log.info("Waking personal muse.ai VM...")
         try:
             env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+            kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
             proc = await asyncio.create_subprocess_exec(
                 binary,
                 "wake",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
+                **kwargs,
             )
             await asyncio.wait_for(proc.communicate(), timeout=20)
             if proc.returncode == 0:
@@ -165,12 +168,14 @@ class MuseCliBridge(MuseBridge):
         env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
 
         last_err = ""
+        kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
         for attempt in range(2):
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
+                **kwargs,
             )
             try:
                 stdout, stderr = await asyncio.wait_for(

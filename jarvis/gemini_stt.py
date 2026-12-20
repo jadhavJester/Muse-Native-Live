@@ -155,7 +155,10 @@ class GeminiLiveSTT:
                         if final and getattr(final, "text", None):
                             text = final.text.strip()
                             if text:
-                                final_segments.append(text)
+                                if final_segments and text.lower().startswith(final_segments[-1].lower()):
+                                    final_segments[-1] = text
+                                elif not final_segments or text.lower() != final_segments[-1].lower():
+                                    final_segments.append(text)
                                 last_interim = ""
                                 if on_interim is not None:
                                     on_interim(" ".join(final_segments).strip())
