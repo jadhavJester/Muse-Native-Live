@@ -1,0 +1,266 @@
+"""Low-latency streaming Text-to-Speech bridge.
+
+Primary  : Configured Gemini TTS model (default: gemini-3.8-flash-lite-tts)
+Fallback1: Other Gemini TTS models on 429 quota exhaustion (separate free-tier buckets)
+Fallback2: Free unlimited Microsoft Neural TTS via edge-tts (decoded to 24 kHz PCM)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import logging
+import re
+import time
+from typing import Callable
+
+from google import genai
+from google.genai import types
+
+from jarvis.audio import PCMPlayer
+from jarvis.config import Settings
+from jarvis.text_utils import clean_for_speech
+
+log = logging.getLogger(__name__)
+
+_GEMINI_TTS_FALLBACKS = (
+    "gemini-3.8-flash-lite-tts",
+    "gemini-3.8-flash-tts",
+    "gemini-3.1-flash-tts-preview",
+    "gemini-2.5-flash-preview-tts",
+)
+
+_DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
+_DEFAULT_EDGE_VOICE_EN = "en-GB-RyanNeural"
+_DEFAULT_EDGE_VOICE_HI = "hi-IN-MadhurNeural"
+
+
+def _strip_wav_header(data: bytes, first_chunk: bool) -> bytes:
+    """If the API sends a WAV container instead of raw PCM, skip the header."""
+    if first_chunk and len(data) > 44 and data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        idx = data.find(b"data")
+        if idx != -1 and idx + 8 <= len(data):
+            return data[idx + 8 :]
+        return data[44:]
+    return data
+
+
+def _coerce_audio_bytes(data: object) -> bytes:
+    if isinstance(data, (bytes, bytearray)):
+        return bytes(data)
+    if isinstance(data, str):
+        return base64.b64decode(data)
+    return b""
+
+
+def _is_quota_error(exc: Exception) -> bool:
+    msg = str(exc)
+    return "429" in msg or "RESOURCE_EXHAUSTED" in msg or "quota" in msg.lower()
+
+
+def _pick_edge_voice(text: str) -> str:
+    if _DEVANAGARI_RE.search(text):
+        return _DEFAULT_EDGE_VOICE_HI
+    return _DEFAULT_EDGE_VOICE_EN
+
+
+class GeminiTTS:
+    """Synthesizes Muse's reply text into streaming 24 kHz 16-bit mono PCM audio."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self._client: genai.Client | None = None
+        # model_name -> monotonic timestamp when we can retry it after a 429
+        self._cooldown_until: dict[str, float] = {}
+
+    def _get_client(self) -> genai.Client:
+        if not self.settings.gemini_api_key:
+            raise RuntimeError("GEMINI_API_KEY is not set in your environment or .env file.")
+        if self._client is None:
+            self._client = genai.Client(
+                api_key=self.settings.gemini_api_key,
+                http_options={"api_version": "v1beta"},
+            )
+        return self._client
+
+    def build_config(self) -> types.GenerateContentConfig:
+        return types.GenerateContentConfig(
+            response_modalities=[types.Modality.AUDIO],
+            speech_config=types.SpeechConfig(
+                voice_config=types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                        voice_name=self.settings.gemini_tts_voice
+                    )
+                )
+            ),
+        )
+
+    def _candidate_models(self) -> list[str]:
+        now = time.monotonic()
+        ordered: list[str] = []
+        for m in (self.settings.gemini_tts_model, *_GEMINI_TTS_FALLBACKS):
+            if m and m not in ordered and now >= self._cooldown_until.get(m, 0.0):
+                ordered.append(m)
+        return ordered
+
+    async def speak(
+        self,
+        text: str,
+        cancel_event: asyncio.Event | None = None,
+        on_level: Callable[[float], None] | None = None,
+    ) -> None:
+        """Stream synthesized speech for `text` directly to the default/configured speaker."""
+        spoken = clean_for_speech(text)
+        if not spoken:
+            return
+
+        # 1. Try Gemini TTS models (primary + separate free-tier quota buckets)
+        for model in self._candidate_models():
+            if cancel_event is not None and cancel_event.is_set():
+                return
+            try:
+                ok = await self._speak_gemini(
+                    model=model,
+                    spoken=spoken,
+                    cancel_event=cancel_event,
+                    on_level=on_level,
+                )
+                if ok:
+                    return
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if _is_quota_error(exc):
+                    log.warning(
+                        "Gemini TTS quota exhausted on '%s' — cooling down 30m and trying fallback.",
+                        model,
+                    )
+                    self._cooldown_until[model] = time.monotonic() + 1800.0
+                    continue
+                log.warning("Gemini TTS failed on '%s' (%s) — trying fallback.", model, exc)
+                continue
+
+        # 2. Free unlimited Microsoft Neural fallback (edge-tts -> miniaudio -> PCMPlayer)
+        if cancel_event is not None and cancel_event.is_set():
+            return
+        log.info("Using edge-tts fallback voice.")
+        await self._speak_edge_tts(
+            spoken=spoken,
+            cancel_event=cancel_event,
+            on_level=on_level,
+        )
+
+    async def _speak_gemini(
+        self,
+        model: str,
+        spoken: str,
+        cancel_event: asyncio.Event | None,
+        on_level: Callable[[float], None] | None,
+    ) -> bool:
+        client = self._get_client()
+        config = self.build_config()
+        player = PCMPlayer(
+            sample_rate=self.settings.output_sample_rate,
+            device=self.settings.audio_output_device,
+            on_level=on_level,
+        )
+        player.start()
+        first_chunk = True
+        got_audio = False
+
+        try:
+            stream = await client.aio.models.generate_content_stream(
+                model=model,
+                contents=spoken,
+                config=config,
+            )
+            async for chunk in stream:
+                if cancel_event is not None and cancel_event.is_set():
+                    player.stop_now()
+                    return True
+
+                candidates = getattr(chunk, "candidates", None) or []
+                for cand in candidates:
+                    content = getattr(cand, "content", None)
+                    parts = getattr(content, "parts", None) or []
+                    for part in parts:
+                        inline = getattr(part, "inline_data", None)
+                        raw = _coerce_audio_bytes(getattr(inline, "data", None)) if inline else b""
+                        if not raw:
+                            continue
+                        raw = _strip_wav_header(raw, first_chunk=first_chunk)
+                        first_chunk = False
+                        got_audio = True
+                        player.write(raw)
+
+            if got_audio:
+                await asyncio.to_thread(player.finish)
+                return True
+            player.stop_now()
+            log.warning("Gemini TTS '%s' returned no audio bytes.", model)
+            return False
+        except asyncio.CancelledError:
+            player.stop_now()
+            raise
+        except Exception:
+            player.stop_now()
+            raise
+
+    async def _speak_edge_tts(
+        self,
+        spoken: str,
+        cancel_event: asyncio.Event | None,
+        on_level: Callable[[float], None] | None,
+    ) -> None:
+        import edge_tts
+        import miniaudio
+
+        voice = _pick_edge_voice(spoken)
+        communicate = edge_tts.Communicate(spoken, voice)
+        mp3_buf = bytearray()
+        async for chunk in communicate.stream():
+            if cancel_event is not None and cancel_event.is_set():
+                return
+            if chunk.get("type") == "audio":
+                mp3_buf.extend(chunk["data"])
+
+        if not mp3_buf or (cancel_event is not None and cancel_event.is_set()):
+            return
+
+        decoded = await asyncio.to_thread(
+            miniaudio.decode,
+            bytes(mp3_buf),
+            output_format=miniaudio.SampleFormat.SIGNED16,
+            nchannels=1,
+            sample_rate=self.settings.output_sample_rate,
+        )
+        pcm_bytes = bytes(decoded.samples)
+
+        player = PCMPlayer(
+            sample_rate=self.settings.output_sample_rate,
+            device=self.settings.audio_output_device,
+            on_level=on_level,
+        )
+        player.start()
+        try:
+            # Feed in ~80 ms chunks, pacing with cancel_event checks for instant mid-TTS stop
+            frame_bytes = int(self.settings.output_sample_rate * 2 * 0.08)
+            for idx in range(0, len(pcm_bytes), frame_bytes):
+                if cancel_event is not None and cancel_event.is_set():
+                    player.stop_now()
+                    return
+                player.write(pcm_bytes[idx : idx + frame_bytes])
+                if cancel_event is not None:
+                    try:
+                        await asyncio.wait_for(cancel_event.wait(), timeout=0.06)
+                        player.stop_now()
+                        return
+                    except asyncio.TimeoutError:
+                        pass
+            await asyncio.to_thread(player.finish)
+        except asyncio.CancelledError:
+            player.stop_now()
+            raise
+        except Exception:
+            player.stop_now()
+            raise

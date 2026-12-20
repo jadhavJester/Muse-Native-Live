@@ -1,0 +1,10 @@
+.venv/
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+*.pcm
+*.wav
+*.log
+jarvis.pid
+models/

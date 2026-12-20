@@ -1,0 +1,12 @@
+google-genai>=1.0.0
+sounddevice>=0.4.6
+numpy>=1.26.0
+openwakeword>=0.6.0
+vosk>=0.3.45
+edge-tts>=6.1.0
+miniaudio>=1.60
+python-dotenv>=1.0.1
+httpx>=0.27.0
+PyQt6>=6.6.0
+# Optional personal muse.ai account bridge (install separately after review):
+# muse-cli
