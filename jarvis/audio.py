@@ -266,5 +266,7 @@ class PCMPlayer:
                             if self.on_level is not None:
                                 self.on_level(min(1.0, rms_int16(chunk) / 6500.0))
                             stream.write(np.frombuffer(chunk, dtype=np.int16))
+                if self._stop_event.is_set():
+                    stream.abort()
         except Exception as exc:  # pragma: no cover - hardware dependent
             log.error("Audio playback error: %s", exc)

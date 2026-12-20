@@ -55,3 +55,18 @@ async def test_cancel_active_turn_aborts_stt_and_hides_overlay():
     muse.send.assert_not_awaited()
     tts.speak.assert_not_awaited()
     assert overlay.set_state.call_args_list[-1].args == ("idle",)
+
+
+@pytest.mark.asyncio
+async def test_watch_cancel_stops_player_immediately():
+    import asyncio
+    from jarvis.gemini_tts import _watch_cancel
+
+    player = MagicMock()
+    cancel_ev = asyncio.Event()
+    task = asyncio.create_task(_watch_cancel(player, cancel_ev))
+    await asyncio.sleep(0.01)
+    player.stop_now.assert_not_called()
+    cancel_ev.set()
+    await task
+    player.stop_now.assert_called_once()

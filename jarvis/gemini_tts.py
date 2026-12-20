@@ -65,6 +65,14 @@ def _pick_edge_voice(text: str) -> str:
     return _DEFAULT_EDGE_VOICE_EN
 
 
+async def _watch_cancel(player: PCMPlayer, cancel_event: asyncio.Event | None) -> None:
+    """Immediately stop PCM playback the moment `cancel_event` is set."""
+    if cancel_event is None:
+        return
+    await cancel_event.wait()
+    player.stop_now()
+
+
 class GeminiTTS:
     """Synthesizes Muse's reply text into streaming 24 kHz 16-bit mono PCM audio."""
 
@@ -214,6 +222,7 @@ class GeminiTTS:
         first_chunk = True
         got_audio = False
 
+        stop_watcher = asyncio.create_task(_watch_cancel(player, cancel_event))
         try:
             stream = await client.aio.models.generate_content_stream(
                 model=model,
@@ -251,6 +260,12 @@ class GeminiTTS:
         except Exception:
             player.stop_now()
             raise
+        finally:
+            stop_watcher.cancel()
+            try:
+                await stop_watcher
+            except asyncio.CancelledError:
+                pass
 
     async def _speak_edge_tts(
         self,
@@ -288,6 +303,7 @@ class GeminiTTS:
             on_level=on_level,
         )
         player.start()
+        stop_watcher = asyncio.create_task(_watch_cancel(player, cancel_event))
         try:
             # Feed in ~80 ms chunks, pacing with cancel_event checks for instant mid-TTS stop
             frame_bytes = int(self.settings.output_sample_rate * 2 * 0.08)
@@ -310,3 +326,9 @@ class GeminiTTS:
         except Exception:
             player.stop_now()
             raise
+        finally:
+            stop_watcher.cancel()
+            try:
+                await stop_watcher
+            except asyncio.CancelledError:
+                pass
