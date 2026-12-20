@@ -13,6 +13,7 @@ from jarvis.audio import MicStream, play_chime, rms_int16
 from jarvis.config import Settings
 from jarvis.gemini_stt import GeminiLiveSTT
 from jarvis.gemini_tts import GeminiTTS
+from jarvis.local_actions import LocalActionRouter, TimerManager
 from jarvis.muse_bridge import MuseBridge, MuseBridgeError, create_muse_bridge
 from jarvis.stop_intent import INSTANT_VOSK_STOP_WORDS, StopIntentDetector
 from jarvis.text_utils import clean_for_speech
@@ -34,6 +35,7 @@ class JarvisDaemon:
         tts: GeminiTTS | None = None,
         overlay: OverlayListener | None = None,
         stop_detector: StopIntentDetector | None = None,
+        local_actions: LocalActionRouter | None = None,
     ) -> None:
         self.settings = settings
         self.wake = wake_detector or create_wake_detector(settings)
@@ -42,7 +44,16 @@ class JarvisDaemon:
         self.tts = tts or GeminiTTS(settings)
         self.overlay: OverlayListener = overlay or NullOverlay()
         self.stop_detector = stop_detector or StopIntentDetector(settings)
+        self.timers = TimerManager(on_fire=self._on_timer_fire)
+        self.local_actions = local_actions or LocalActionRouter(settings, timers=self.timers)
         self._stop_event = asyncio.Event()
+
+    async def _on_timer_fire(self, message: str) -> None:
+        log.info("Timer fired: %s", message)
+        await self._chime("wake", blocking=False)
+        self.overlay.set_state("speaking", message)
+        await self._safe_speak(message, mic=None, spoken_text=message)
+        self.overlay.set_state("idle")
 
     def request_stop(self) -> None:
         self._stop_event.set()
@@ -92,6 +103,16 @@ class JarvisDaemon:
             await self._chime("ack")
             self.overlay.set_state("idle")
             return False
+
+        local_res = await self.local_actions.try_handle(transcript)
+        if local_res.handled:
+            log.info("Local action: %s", local_res.reply)
+            if local_res.reply:
+                self.overlay.set_state("speaking", local_res.reply)
+                await self._safe_speak(local_res.reply, mic=mic, spoken_text=local_res.reply)
+            if self.settings.followup_window_seconds <= 0:
+                self.overlay.set_state("idle")
+            return True
 
         self.overlay.set_state("thinking", f"“{transcript}”")
         await self._chime("ack")

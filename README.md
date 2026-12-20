@@ -30,6 +30,11 @@ Microphone (16 kHz PCM, mono)
 - **Siri-Style Live Top-Center HUD:** Drops down smoothly right below your camera without stealing focus (`click-through`), pulsing to your mic & speaker audio levels while displaying **live user transcripts** and **progressive spoken captions**.
 - **Natural Follow-Up Conversations:** Keeps listening for `4` seconds after each reply so you can answer or ask follow-ups without repeating `"Jarvis"`, then disappears automatically when you're done.
 - **Interrupt / Stop in Any Language (`85+` Languages):** Say *"stop"*, *"shut up"*, *"ruko"*, *"band karo"*, *"thamba"*, *"arrête"*, *"para"*, *"止めて"*, etc. mid-sentence, while Muse is thinking, or right after waking — Jarvis cuts TTS audio immediately, hides the overlay, and returns to wake-word listening.
+- **Alexa-Style Local Laptop Control (`local_actions.py`):**
+  - **YouTube & Spotify:** *"Play Believer on YouTube"* (auto-finds & plays the top video), *"Play lo-fi on Spotify"*.
+  - **Media & Volume:** *"Pause"*, *"Resume"*, *"Next track"*, *"Previous song"*, *"Volume up/down"*, *"Set volume to 40%"*, *"Mute / Unmute"*.
+  - **Apps, Settings & Search:** *"Open VS Code / Chrome / Calculator / Notepad / Spotify / Bluetooth settings / Wi-Fi / Downloads"*, *"Search Google for ..."*.
+  - **Timers & System Info:** *"Set a timer for 5 minutes"* (rings & announces when done), *"Cancel timer"*, *"What time/date is it?"*, *"Battery status"*, *"Take a screenshot"*, *"Lock screen"*.
 - **Full Access to Your Personal `muse.ai` Agent & Automations:** Because `muse.ai` is the main engine (via `muse-cli`), anything your Muse account can do works by voice — checking Gmail, summarizing GitHub/LinkedIn/DMs, creating/editing scripts or files in your drives, running scheduled tasks, web research, reminders, goals, and custom MCP connectors.
 - **Multilingual Auto-Detect STT & Resilient TTS:** Transcribes 85+ languages (including mixed Hinglish/English) via `gemini-3.5-transcribe-live` and speaks back via `gemini-3.8-flash-lite-tts` with automatic `429` quota rotation across Gemini TTS models plus unlimited `edge-tts` neural voice fallback.
 - **Zero-Touch Background Reliability:** Runs via Windows Task Scheduler (`pythonw.exe`, no terminal window), auto-starts at login in ~1–2 seconds, survives IDE/terminal restarts, auto-recovers the mic after laptop sleep/wake, and handles full UTF-8 output cleanly.
@@ -70,6 +75,7 @@ Microphone (16 kHz PCM, mono)
 │   ├── gemini_stt.py           # gemini-3.5-transcribe-live WebSocket STT + barge-in snippet STT
 │   ├── gemini_tts.py           # Streaming Gemini TTS + 429 rotation + edge-tts fallback
 │   ├── stop_intent.py          # Fast multilingual stop matcher + gemini-3.5-flash-lite fallback
+│   ├── local_actions.py        # Alexa-style local Windows control (YouTube, media, volume, apps, timers)
 │   ├── muse_bridge.py          # Pluggable Muse backend (muse_cli, webhook, meta_api, echo)
 │   ├── overlay.py              # PyQt6 Siri-style top-center overlay widget & controller
 │   ├── ui_events.py            # Thread-safe OverlayListener protocol & NullOverlay
