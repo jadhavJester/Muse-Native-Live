@@ -28,6 +28,7 @@ _GEMINI_TTS_FALLBACKS = (
     "gemini-3.8-flash-tts",
     "gemini-3.1-flash-tts-preview",
     "gemini-2.5-flash-preview-tts",
+    "gemini-2.5-pro-preview-tts",
 )
 
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
@@ -72,6 +73,8 @@ class GeminiTTS:
         self._client: genai.Client | None = None
         # model_name -> monotonic timestamp when we can retry it after a 429
         self._cooldown_until: dict[str, float] = {}
+        self._discovered_models: list[str] = []
+        self._discovery_attempted: bool = False
 
     def _get_client(self) -> genai.Client:
         if not self.settings.gemini_api_key:
@@ -98,10 +101,32 @@ class GeminiTTS:
     def _candidate_models(self) -> list[str]:
         now = time.monotonic()
         ordered: list[str] = []
-        for m in (self.settings.gemini_tts_model, *_GEMINI_TTS_FALLBACKS):
+        for m in (self.settings.gemini_tts_model, *_GEMINI_TTS_FALLBACKS, *self._discovered_models):
             if m and m not in ordered and now >= self._cooldown_until.get(m, 0.0):
                 ordered.append(m)
         return ordered
+
+    async def _discover_extra_tts_models(self) -> list[str]:
+        if self._discovery_attempted:
+            return []
+        self._discovery_attempted = True
+        try:
+            client = self._get_client()
+            models = await asyncio.to_thread(lambda: list(client.models.list()))
+            known = {self.settings.gemini_tts_model, *_GEMINI_TTS_FALLBACKS}
+            found: list[str] = []
+            for m in models:
+                name = getattr(m, "name", "") or ""
+                short = name.removeprefix("models/")
+                if "tts" in short.lower() and short not in known:
+                    found.append(short)
+            self._discovered_models = sorted(found)
+            if self._discovered_models:
+                log.info("Discovered extra Gemini TTS models: %s", self._discovered_models)
+            return self._discovered_models
+        except Exception as exc:
+            log.debug("Gemini TTS model discovery skipped: %s", exc)
+            return []
 
     async def speak(
         self,
@@ -114,8 +139,13 @@ class GeminiTTS:
         if not spoken:
             return
 
-        # 1. Try Gemini TTS models (primary + separate free-tier quota buckets)
-        for model in self._candidate_models():
+        # 1. Try all known Gemini TTS models (primary + separate free-tier quota buckets)
+        candidates = self._candidate_models()
+        if not candidates and not self._discovery_attempted:
+            await self._discover_extra_tts_models()
+            candidates = self._candidate_models()
+
+        for model in candidates:
             if cancel_event is not None and cancel_event.is_set():
                 return
             try:
@@ -139,6 +169,22 @@ class GeminiTTS:
                     continue
                 log.warning("Gemini TTS failed on '%s' (%s) — trying fallback.", model, exc)
                 continue
+
+        # 1b. If all known models were exhausted, check once for any newly released Gemini TTS models
+        if not self._discovery_attempted and (cancel_event is None or not cancel_event.is_set()):
+            extra = await self._discover_extra_tts_models()
+            for model in extra:
+                if cancel_event is not None and cancel_event.is_set():
+                    return
+                try:
+                    if await self._speak_gemini(model=model, spoken=spoken, cancel_event=cancel_event, on_level=on_level):
+                        return
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    if _is_quota_error(exc):
+                        self._cooldown_until[model] = time.monotonic() + 1800.0
+                    continue
 
         # 2. Free unlimited Microsoft Neural fallback (edge-tts -> miniaudio -> PCMPlayer)
         if cancel_event is not None and cancel_event.is_set():

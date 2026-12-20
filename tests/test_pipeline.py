@@ -28,9 +28,17 @@ def test_stt_config_is_text_only_with_vocab_bias():
 
 def test_tts_config_is_audio_with_prebuilt_voice():
     settings = Settings(gemini_api_key="test", gemini_tts_voice="Fenrir")
-    cfg = GeminiTTS(settings).build_config()
+    tts = GeminiTTS(settings)
+    cfg = tts.build_config()
     assert [str(m) for m in cfg.response_modalities] == ["AUDIO"]
     assert cfg.speech_config.voice_config.prebuilt_voice_config.voice_name == "Fenrir"
+    assert tts._candidate_models() == [
+        "gemini-3.8-flash-lite-tts",
+        "gemini-3.8-flash-tts",
+        "gemini-3.1-flash-tts-preview",
+        "gemini-2.5-flash-preview-tts",
+        "gemini-2.5-pro-preview-tts",
+    ]
 
 
 def test_strip_wav_header():
