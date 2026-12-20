@@ -65,6 +65,27 @@ def _pick_edge_voice(text: str) -> str:
     return _DEFAULT_EDGE_VOICE_EN
 
 
+def _split_sentences(text: str) -> list[str]:
+    """Split text into natural speakable chunks so TTS starts speaking immediately."""
+    parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+", text.strip()) if p.strip()]
+    if not parts:
+        return []
+    # Merge tiny fragments (<35 chars) with the next sentence for natural cadence
+    merged: list[str] = []
+    buf = ""
+    for p in parts:
+        buf = f"{buf} {p}".strip() if buf else p
+        if len(buf) >= 35:
+            merged.append(buf)
+            buf = ""
+    if buf:
+        if merged:
+            merged[-1] = f"{merged[-1]} {buf}"
+        else:
+            merged.append(buf)
+    return merged
+
+
 async def _watch_cancel(player: PCMPlayer, cancel_event: asyncio.Event | None) -> None:
     """Immediately stop PCM playback the moment `cancel_event` is set."""
     if cancel_event is None:
@@ -267,26 +288,25 @@ class GeminiTTS:
             except asyncio.CancelledError:
                 pass
 
-    async def _speak_edge_tts(
+    async def _fetch_edge_pcm(
         self,
-        spoken: str,
+        sentence: str,
         cancel_event: asyncio.Event | None,
-        on_level: Callable[[float], None] | None,
-    ) -> None:
+    ) -> bytes:
         import edge_tts
         import miniaudio
 
-        voice = _pick_edge_voice(spoken)
-        communicate = edge_tts.Communicate(spoken, voice)
+        voice = _pick_edge_voice(sentence)
+        communicate = edge_tts.Communicate(sentence, voice)
         mp3_buf = bytearray()
         async for chunk in communicate.stream():
             if cancel_event is not None and cancel_event.is_set():
-                return
+                return b""
             if chunk.get("type") == "audio":
                 mp3_buf.extend(chunk["data"])
 
         if not mp3_buf or (cancel_event is not None and cancel_event.is_set()):
-            return
+            return b""
 
         decoded = await asyncio.to_thread(
             miniaudio.decode,
@@ -295,40 +315,72 @@ class GeminiTTS:
             nchannels=1,
             sample_rate=self.settings.output_sample_rate,
         )
-        pcm_bytes = bytes(decoded.samples)
+        return bytes(decoded.samples)
 
-        player = PCMPlayer(
-            sample_rate=self.settings.output_sample_rate,
-            device=self.settings.audio_output_device,
-            on_level=on_level,
+    async def _speak_edge_tts(
+        self,
+        spoken: str,
+        cancel_event: asyncio.Event | None,
+        on_level: Callable[[float], None] | None,
+    ) -> None:
+        sentences = _split_sentences(spoken)
+        if not sentences:
+            return
+
+        # Pipeline: synthesize sentence N+1 while sentence N is playing
+        next_task: asyncio.Task[bytes] | None = asyncio.create_task(
+            self._fetch_edge_pcm(sentences[0], cancel_event)
         )
-        player.start()
-        stop_watcher = asyncio.create_task(_watch_cancel(player, cancel_event))
-        try:
-            # Feed in ~80 ms chunks, pacing with cancel_event checks for instant mid-TTS stop
-            frame_bytes = int(self.settings.output_sample_rate * 2 * 0.08)
-            for idx in range(0, len(pcm_bytes), frame_bytes):
-                if cancel_event is not None and cancel_event.is_set():
-                    player.stop_now()
-                    return
-                player.write(pcm_bytes[idx : idx + frame_bytes])
-                if cancel_event is not None:
-                    try:
-                        await asyncio.wait_for(cancel_event.wait(), timeout=0.06)
+        frame_bytes = int(self.settings.output_sample_rate * 2 * 0.08)
+
+        for idx in range(len(sentences)):
+            if cancel_event is not None and cancel_event.is_set():
+                if next_task is not None and not next_task.done():
+                    next_task.cancel()
+                return
+
+            pcm_bytes = await next_task if next_task is not None else b""
+            next_task = None
+            if idx + 1 < len(sentences) and (cancel_event is None or not cancel_event.is_set()):
+                next_task = asyncio.create_task(
+                    self._fetch_edge_pcm(sentences[idx + 1], cancel_event)
+                )
+
+            if not pcm_bytes or (cancel_event is not None and cancel_event.is_set()):
+                continue
+
+            player = PCMPlayer(
+                sample_rate=self.settings.output_sample_rate,
+                device=self.settings.audio_output_device,
+                on_level=on_level,
+            )
+            player.start()
+            stop_watcher = asyncio.create_task(_watch_cancel(player, cancel_event))
+            try:
+                for pos in range(0, len(pcm_bytes), frame_bytes):
+                    if cancel_event is not None and cancel_event.is_set():
                         player.stop_now()
                         return
-                    except asyncio.TimeoutError:
-                        pass
-            await asyncio.to_thread(player.finish)
-        except asyncio.CancelledError:
-            player.stop_now()
-            raise
-        except Exception:
-            player.stop_now()
-            raise
-        finally:
-            stop_watcher.cancel()
-            try:
-                await stop_watcher
+                    player.write(pcm_bytes[pos : pos + frame_bytes])
+                    if cancel_event is not None:
+                        try:
+                            await asyncio.wait_for(cancel_event.wait(), timeout=0.06)
+                            player.stop_now()
+                            return
+                        except asyncio.TimeoutError:
+                            pass
+                await asyncio.to_thread(player.finish)
             except asyncio.CancelledError:
-                pass
+                player.stop_now()
+                raise
+            except Exception:
+                player.stop_now()
+                raise
+            finally:
+                stop_watcher.cancel()
+                try:
+                    await stop_watcher
+                except asyncio.CancelledError:
+                    pass
+                if cancel_event is not None and cancel_event.is_set() and next_task is not None:
+                    next_task.cancel()
