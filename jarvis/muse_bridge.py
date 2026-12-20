@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,29 @@ log = logging.getLogger(__name__)
 
 
 class MuseBridgeError(RuntimeError):
+    """Raised when communicating with the configured Muse backend fails."""
+
+
+_PENDING_REPLY_RE = re.compile(
+    r"\b("
+    r"on it|working on|checking|looking into|fetching|pulling|scanning|searching|"
+    r"browsing|opening|grabbing|loading|let me check|one moment|hang on|hold on|"
+    r"just a moment|give me a (?:sec|second|minute|moment)|i'?ll check|starting|"
+    r"about to|digging into|reading through"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def is_muse_pending_reply(reply_text: str) -> bool:
+    """Return True when Muse's reply is an in-progress ack before the real answer."""
+    text = (reply_text or "").strip()
+    if not text:
+        return False
+    # Long multi-line / bulleted replies already contain the actual result
+    if len(text) > 260 or "\n-" in text or "\n*" in text or "\n1." in text:
+        return False
+    return bool(_PENDING_REPLY_RE.search(text))
     """Raised when communicating with the configured Muse backend fails."""
 
 
@@ -81,6 +105,14 @@ class MuseBridge(ABC):
     @abstractmethod
     async def send(self, user_text: str) -> str:
         """Send user's transcribed utterance to Muse and return the reply text."""
+
+    async def send_with_meta(self, user_text: str) -> tuple[str, int]:
+        """Send user's utterance and return (reply_text, sequence_number)."""
+        return await self.send(user_text), 0
+
+    async def fetch_messages_after(self, after_seq: int, limit: int = 8) -> list[dict[str, Any]]:
+        """Return newer assistant/progress messages with seq > after_seq."""
+        return []
 
     async def health_check(self) -> tuple[bool, str]:
         """Optional connectivity check run at startup or via --check."""
@@ -153,6 +185,10 @@ class MuseCliBridge(MuseBridge):
             log.debug("muse-cli wake skipped: %s", exc)
 
     async def send(self, user_text: str) -> str:
+        reply, _ = await self.send_with_meta(user_text)
+        return reply
+
+    async def send_with_meta(self, user_text: str) -> tuple[str, int]:
         binary = self._resolve_binary()
         if not binary:
             raise MuseBridgeError(
@@ -207,13 +243,60 @@ class MuseCliBridge(MuseBridge):
         try:
             data = json.loads(out_text)
         except json.JSONDecodeError:
-            return out_text
+            return out_text, 0
+
+        seq = 0
+        if isinstance(data, dict) and isinstance(data.get("reply"), dict):
+            raw_seq = data["reply"].get("seq")
+            if isinstance(raw_seq, int):
+                seq = raw_seq
 
         reply = extract_reply_text(data)
         if not reply:
             log.warning("Could not find reply text key in muse-cli JSON: %s", out_text[:300])
-            return out_text
-        return reply
+            return out_text, seq
+        return reply, seq
+
+    async def fetch_messages_after(self, after_seq: int, limit: int = 8) -> list[dict[str, Any]]:
+        if after_seq <= 0:
+            return []
+        binary = self._resolve_binary()
+        if not binary:
+            return []
+        cmd = [binary, "history", "--limit", str(limit)]
+        if self.session_id:
+            cmd.extend(["--thread", self.session_id])
+
+        env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+        kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=env,
+                **kwargs,
+            )
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+            if proc.returncode != 0:
+                return []
+            items = json.loads(stdout.decode("utf-8", errors="replace").strip() or "[]")
+            if not isinstance(items, list):
+                return []
+            newer = [
+                item
+                for item in items
+                if isinstance(item, dict)
+                and item.get("role") == "assistant"
+                and isinstance(item.get("seq"), int)
+                and item["seq"] > after_seq
+                and str(item.get("text") or "").strip()
+            ]
+            newer.sort(key=lambda m: int(m["seq"]))
+            return newer
+        except Exception as exc:
+            log.debug("muse-cli history poll error: %s", exc)
+            return []
 
 
 class WebhookMuseBridge(MuseBridge):

@@ -10,6 +10,7 @@ from jarvis.muse_bridge import (
     MuseCliBridge,
     create_muse_bridge,
     extract_reply_text,
+    is_muse_pending_reply,
 )
 
 
@@ -44,3 +45,17 @@ def test_create_muse_bridge_backends():
     assert isinstance(create_muse_bridge(Settings(muse_backend="echo")), EchoMuseBridge)
     with pytest.raises(ValueError, match="Unknown MUSE_BACKEND"):
         create_muse_bridge(Settings(muse_backend="invalid"))
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ("Checking Openbenchmarks' LinkedIn posts now, sir.", True),
+        ("On it, sir — checking your Gmail.", True),
+        ("Working on that script now.", True),
+        ("Standing by, sir.", False),
+        ("Here are the recent posts:\n- Post 1\n- Post 2", False),
+    ],
+)
+def test_is_muse_pending_reply(reply, expected):
+    assert is_muse_pending_reply(reply) is expected

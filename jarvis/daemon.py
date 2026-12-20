@@ -15,7 +15,13 @@ from jarvis.gemini_stt import GeminiLiveSTT
 from jarvis.gemini_tts import GeminiTTS
 from jarvis.hotkey import GlobalHotkeyListener
 from jarvis.local_actions import LocalActionRouter, TimerManager
-from jarvis.muse_bridge import MuseBridge, MuseBridgeError, create_muse_bridge
+from jarvis.muse_bridge import (
+    MuseBridge,
+    MuseBridgeError,
+    MuseCliBridge,
+    create_muse_bridge,
+    is_muse_pending_reply,
+)
 from jarvis.stop_intent import INSTANT_VOSK_STOP_WORDS, StopIntentDetector
 from jarvis.text_utils import clean_for_speech
 from jarvis.ui_events import NullOverlay, OverlayListener
@@ -167,7 +173,7 @@ class JarvisDaemon:
         await self._chime("ack")
 
         try:
-            reply, aborted = await self._call_muse_interruptible(transcript, mic)
+            reply, last_seq, aborted = await self._call_muse_interruptible(transcript, mic)
         except MuseBridgeError as exc:
             log.error("Muse bridge error: %s", exc)
             self.overlay.set_state("error", "Couldn't reach Muse right now.")
@@ -202,20 +208,87 @@ class JarvisDaemon:
             self.overlay.set_state("idle")
             await self._chime("ack")
             return False
+
+        # If Muse replied with an "I'm checking / on it" ack, stay alive and wait for
+        # Muse's follow-up message(s) in the same thread, then speak & display them too.
+        if last_seq > 0 and is_muse_pending_reply(reply):
+            interrupted = await self._await_muse_followups(mic=mic, after_seq=last_seq)
+            if interrupted:
+                self.overlay.set_state("idle")
+                await self._chime("ack")
+                return False
+
         if self.settings.followup_window_seconds <= 0:
             self.overlay.set_state("idle")
         return True
+
+    async def _await_muse_followups(
+        self,
+        mic: MicStream | None,
+        after_seq: int,
+        max_wait_seconds: float = 95.0,
+    ) -> bool:
+        """Keep Siri pill alive in THINKING state while Muse finishes an async task."""
+        log.info("Muse sent an in-progress ack (seq=%d); waiting for final reply...", after_seq)
+        self.overlay.set_state("thinking", "Muse is working on it...")
+        deadline = asyncio.get_running_loop().time() + max_wait_seconds
+        seen_seq = after_seq
+
+        while (
+            asyncio.get_running_loop().time() < deadline
+            and not self._stop_event.is_set()
+            and not self._turn_cancel.is_set()
+        ):
+            for _ in range(10):
+                if self._stop_event.is_set() or self._turn_cancel.is_set():
+                    return True
+                await asyncio.sleep(0.25)
+
+            newer = await self.muse.fetch_messages_after(seen_seq)
+            for msg in newer:
+                seq = int(msg["seq"])
+                seen_seq = max(seen_seq, seq)
+                msg_id = str(msg.get("message_id") or "")
+                text = str(msg.get("text") or "").strip()
+                if not text:
+                    continue
+
+                if msg_id.startswith("browser-task:"):
+                    log.info("Muse progress: %s", text)
+                    self.overlay.set_state("thinking", text)
+                    continue
+
+                log.info("Muse follow-up (seq=%d): %s", seq, text)
+                spoken = clean_for_speech(text)
+                self.overlay.set_state("speaking", spoken)
+                interrupted = await self._safe_speak(text, mic=mic, spoken_text=spoken)
+                if interrupted:
+                    return True
+
+                if is_muse_pending_reply(text):
+                    self.overlay.set_state("thinking", "Muse is working on it...")
+                    continue
+                return False
+
+        log.info("Timed out waiting for Muse follow-up after %.0fs.", max_wait_seconds)
+        return False
 
     async def _call_muse_interruptible(
         self,
         transcript: str,
         mic: MicStream | None,
-    ) -> tuple[str, bool]:
+    ) -> tuple[str, int, bool]:
+        async def _send() -> tuple[str, int]:
+            if isinstance(self.muse, MuseCliBridge):
+                return await self.muse.send_with_meta(transcript)
+            return await self.muse.send(transcript), 0
+
         if not isinstance(mic, MicStream):
-            return await self.muse.send(transcript), False
+            reply, seq = await _send()
+            return reply, seq, False
 
         cancel_event = asyncio.Event()
-        muse_task = asyncio.create_task(self.muse.send(transcript))
+        muse_task = asyncio.create_task(_send())
         watch_task = asyncio.create_task(
             self._watch_for_stop(mic, cancel_event, grace_seconds=0.3, spoken_text="")
         )
@@ -240,9 +313,9 @@ class JarvisDaemon:
                     await muse_task
                 except asyncio.CancelledError:
                     pass
-                return "", True
-            reply = await muse_task
-            return reply, False
+                return "", 0, True
+            reply, seq = await muse_task
+            return reply, seq, False
         finally:
             cancel_event.set()
             cancel_bridge.cancel()

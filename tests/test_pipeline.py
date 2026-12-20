@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -104,3 +104,36 @@ def test_vosk_wake_word_matches_standalone_jarvis():
     assert det._matches("ok jarvis open mail") is True
     assert det._matches("javascript") is False
     assert det._matches("hello world") is False
+
+
+@pytest.mark.asyncio
+async def test_daemon_awaits_muse_followup_when_pending_ack_received():
+    from unittest.mock import patch
+    from jarvis.muse_bridge import MuseCliBridge
+
+    settings = Settings(play_chimes=False, followup_window_seconds=0.0)
+    stt = AsyncMock()
+    stt.listen_utterance = AsyncMock(return_value="give me recent LinkedIn posts")
+    muse = MuseCliBridge()
+    muse.send_with_meta = AsyncMock(return_value=("Checking LinkedIn now, sir.", 100))
+    muse.fetch_messages_after = AsyncMock(
+        return_value=[
+            {"seq": 101, "role": "assistant", "message_id": "browser-task:1", "text": "Opening feed"},
+            {"seq": 102, "role": "assistant", "message_id": "assistant-msg-2", "text": "Here are the 3 posts."},
+        ]
+    )
+    tts = AsyncMock()
+    overlay = MagicMock()
+
+    daemon = JarvisDaemon(settings, stt=stt, muse=muse, tts=tts, overlay=overlay)
+    with patch("jarvis.daemon.asyncio.sleep", new=AsyncMock()):
+        had_turn = await daemon.handle_turn(mic=object())
+
+    assert had_turn is True
+    assert tts.speak.await_count == 2
+    assert tts.speak.call_args_list[0].args[0] == "Checking LinkedIn now, sir."
+    assert tts.speak.call_args_list[1].args[0] == "Here are the 3 posts."
+    overlay_calls = [call.args for call in overlay.set_state.call_args_list]
+    assert ("thinking", "Opening feed") in overlay_calls
+    assert ("speaking", "Here are the 3 posts.") in overlay_calls
+    assert overlay_calls[-1] == ("idle",)
