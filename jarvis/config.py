@@ -68,6 +68,7 @@ class Settings:
     play_chimes: bool = True
     enable_overlay: bool = True
     stop_hotkey: str = "ctrl+alt+x"
+    finish_hotkey: str = "enter"
     log_level: str = "INFO"
 
     @classmethod
@@ -112,5 +113,6 @@ class Settings:
             play_chimes=_parse_bool(os.getenv("PLAY_CHIMES"), True),
             enable_overlay=_parse_bool(os.getenv("ENABLE_OVERLAY"), True),
             stop_hotkey=os.getenv("STOP_HOTKEY", "ctrl+alt+x").strip(),
+            finish_hotkey=os.getenv("FINISH_HOTKEY", "enter").strip(),
             log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper(),
         )

@@ -49,6 +49,7 @@ class JarvisDaemon:
         self.local_actions = local_actions or LocalActionRouter(settings, timers=self.timers)
         self._stop_event = asyncio.Event()
         self._turn_cancel = asyncio.Event()
+        self._turn_finish = asyncio.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def cancel_active_turn(self) -> None:
@@ -58,9 +59,19 @@ class JarvisDaemon:
             self._turn_cancel.set()
             self.overlay.set_state("idle")
 
+    def finish_listening_now(self) -> None:
+        """Stop capturing more mic audio and send the current utterance immediately."""
+        if not self._turn_finish.is_set():
+            log.info("Finish-listening hotkey pressed — sending transcript now.")
+            self._turn_finish.set()
+
     def _on_hotkey_pressed(self) -> None:
         if self._loop is not None:
             self._loop.call_soon_threadsafe(self.cancel_active_turn)
+
+    def _on_finish_hotkey_pressed(self) -> None:
+        if self._loop is not None:
+            self._loop.call_soon_threadsafe(self.finish_listening_now)
 
     async def _on_timer_fire(self, message: str) -> None:
         log.info("Timer fired: %s", message)
@@ -92,6 +103,7 @@ class JarvisDaemon:
         Returns True if a real utterance was processed (so a follow-up window can open).
         """
         self._turn_cancel.clear()
+        self._turn_finish.clear()
         if show_listening_immediately:
             self.overlay.set_state("listening", "Listening...")
 
@@ -103,13 +115,28 @@ class JarvisDaemon:
             else:
                 self.overlay.set_text(txt)
 
-        transcript = await self.stt.listen_utterance(
-            mic,
-            initial_wait_seconds=initial_wait_seconds,
-            on_interim=_on_interim,
-            on_level=lambda lvl: self.overlay.set_level(lvl) if show_listening_immediately else None,
-            cancel_event=self._turn_cancel,
-        )
+        finish_hotkey_listener: GlobalHotkeyListener | None = None
+        if self.settings.finish_hotkey and isinstance(mic, MicStream):
+            self._loop = self._loop or asyncio.get_running_loop()
+            finish_hotkey_listener = GlobalHotkeyListener(
+                self.settings.finish_hotkey,
+                self._on_finish_hotkey_pressed,
+                fallback_candidates=False,
+            )
+            finish_hotkey_listener.start()
+
+        try:
+            transcript = await self.stt.listen_utterance(
+                mic,
+                initial_wait_seconds=initial_wait_seconds,
+                on_interim=_on_interim,
+                on_level=lambda lvl: self.overlay.set_level(lvl) if show_listening_immediately else None,
+                cancel_event=self._turn_cancel,
+                finish_event=self._turn_finish,
+            )
+        finally:
+            if finish_hotkey_listener is not None:
+                finish_hotkey_listener.stop()
         if self._turn_cancel.is_set():
             await self._chime("ack")
             self.overlay.set_state("idle")

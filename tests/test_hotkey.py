@@ -70,3 +70,29 @@ async def test_watch_cancel_stops_player_immediately():
     cancel_ev.set()
     await task
     player.stop_now.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_finish_listening_now_sends_transcript_without_cancelling():
+    settings = Settings(play_chimes=False, followup_window_seconds=0.0)
+    stt = AsyncMock()
+
+    async def _fake_listen(mic, **kwargs):
+        finish_ev = kwargs["finish_event"]
+        daemon.finish_listening_now()
+        assert finish_ev.is_set() is True
+        assert kwargs["cancel_event"].is_set() is False
+        return "check my gmail"
+
+    stt.listen_utterance = AsyncMock(side_effect=_fake_listen)
+    muse = AsyncMock()
+    muse.send = AsyncMock(return_value="Inbox is clear.")
+    tts = AsyncMock()
+    overlay = MagicMock()
+
+    daemon = JarvisDaemon(settings, stt=stt, muse=muse, tts=tts, overlay=overlay)
+    had_turn = await daemon.handle_turn(mic=object())
+
+    assert had_turn is True
+    muse.send.assert_awaited_once_with("check my gmail")
+    tts.speak.assert_awaited_once()

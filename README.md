@@ -50,7 +50,8 @@ Microphone (16 kHz PCM, mono)
   - Swirling iridescent Siri orb & border reactive to live mic and TTS audio levels at 60 FPS.
   - Displays live user speech while listening, your prompt while Muse thinks, and progressive captions while Jarvis speaks.
   - Automatically opens a 4-second follow-up listening window after each reply, then collapses cleanly when idle.
-- **Multilingual STT & Mid-Conversation Stop:**
+- **Multilingual STT & Mid-Conversation Stop (85+ Languages + Hotkeys):**
+  - Press **`Enter`** while Jarvis is listening to finish immediately and send (ignoring other people's voices).
   - `gemini-3.5-transcribe-live` auto-detects 85+ languages (English, Hindi, Hinglish, Marathi, Spanish, French, Japanese, Arabic, etc.).
   - Say stop in **any language** (e.g., *"stop"*, *"shut up"*, *"ruko"*, *"band karo"*, *"thamba"*, *"arrête"*, *"para"*, *"止めて"*) mid-TTS, while Muse is thinking, or after the wake word to immediately cut audio and return to wake-word listening.
 - **Resilient TTS Pipeline:** Starts with `gemini-3.8-flash-lite-tts`, rotates across other Gemini TTS quota buckets (`gemini-3.8-flash-tts`, `gemini-3.1-flash-tts-preview`, `gemini-2.5-flash-preview-tts`) on `429 RESOURCE_EXHAUSTED`, and falls back seamlessly to Microsoft Neural `edge-tts` (`en-GB-RyanNeural` / `hi-IN-MadhurNeural`).
@@ -179,7 +180,8 @@ Or double-click **`start_jarvis.bat`** to launch silently in the background.
 | `FOLLOWUP_WINDOW_SECONDS` | `4.0` | Seconds to stay listening after a reply (`0` to disable) |
 | `SPEECH_RMS_THRESHOLD` | `300` | Mic RMS threshold for speech/silence detection |
 | `BARGE_IN_RMS_THRESHOLD` | `520` | Higher RMS threshold to detect speech over TTS speaker echo |
-| `STOP_HOTKEY` | `ctrl+shift+x` | Global hotkey to stop listening/thinking/speaking mid-turn |
+| `STOP_HOTKEY` | `ctrl+alt+x` | Global hotkey to stop listening/thinking/speaking mid-turn |
+| `FINISH_HOTKEY` | `enter` | Hotkey active only while listening to send transcript immediately |
 | `ENABLE_OVERLAY` | `true` | Enable/disable the top-center Siri overlay |
 
 ---

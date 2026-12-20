@@ -72,9 +72,15 @@ def parse_hotkey(spec: str) -> tuple[int, int]:
 class GlobalHotkeyListener:
     """Listens globally for a single Win32 hotkey and invokes `on_trigger`."""
 
-    def __init__(self, hotkey_spec: str, on_trigger: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        hotkey_spec: str,
+        on_trigger: Callable[[], None],
+        fallback_candidates: bool = True,
+    ) -> None:
         self.hotkey_spec = hotkey_spec.strip()
         self.on_trigger = on_trigger
+        self.fallback_candidates = fallback_candidates
         self._thread: threading.Thread | None = None
         self._thread_id: int = 0
         self._ready = threading.Event()
@@ -108,7 +114,11 @@ class GlobalHotkeyListener:
         self._thread_id = int(kernel32.GetCurrentThreadId())
         hotkey_id = 1
 
-        candidates = [self.hotkey_spec, "ctrl+alt+x", "ctrl+shift+q", "alt+shift+x", "f9"]
+        candidates = (
+            [self.hotkey_spec, "ctrl+alt+x", "ctrl+shift+q", "alt+shift+x", "f9"]
+            if self.fallback_candidates
+            else [self.hotkey_spec]
+        )
         registered_spec: str | None = None
         for spec in candidates:
             try:
@@ -120,7 +130,7 @@ class GlobalHotkeyListener:
                 break
 
         if registered_spec is None:
-            log.warning("Could not register any global stop hotkey (all candidates in use).")
+            log.warning("Could not register hotkey '%s'.", self.hotkey_spec)
             self._ready.set()
             return
 
