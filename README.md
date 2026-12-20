@@ -29,7 +29,7 @@ Microphone (16 kHz PCM, mono)
 - **Hands-Free Always-On Wake Word (`"Jarvis"`):** Stays running silently in the background on Windows using a tiny offline Vosk model (`~40 MB`, zero idle API usage) and wakes on `"Jarvis"` with a Siri/Google-Dot-style *"drrrrrn"* chime.
 - **Siri-Style Live Top-Center HUD:** Drops down smoothly right below your camera without stealing focus (`click-through`), pulsing to your mic & speaker audio levels while displaying **live user transcripts** and **progressive spoken captions**.
 - **Natural Follow-Up Conversations:** Keeps listening for `4` seconds after each reply so you can answer or ask follow-ups without repeating `"Jarvis"`, then disappears automatically when you're done.
-- **Interrupt / Stop in Any Language (`85+` Languages):** Say *"stop"*, *"shut up"*, *"ruko"*, *"band karo"*, *"thamba"*, *"arrête"*, *"para"*, *"止めて"*, etc. mid-sentence, while Muse is thinking, or right after waking — Jarvis cuts TTS audio immediately, hides the overlay, and returns to wake-word listening.
+- **Interrupt / Stop in Any Language or Hotkey (`Ctrl + Shift + X`):** Say *"stop"*, *"shut up"*, *"ruko"*, *"band karo"*, *"thamba"*, *"arrête"*, *"para"*, *"止めて"*, etc. — or press **`Ctrl + Shift + X`** globally from any app — to immediately cut listening, Muse waiting, or TTS audio, hide the overlay, and return to wake-word listening.
 - **Alexa-Style Local Laptop Control (`local_actions.py`):**
   - **YouTube & Spotify:** *"Play Believer on YouTube"* (auto-finds & plays the top video), *"Play lo-fi on Spotify"*.
   - **Media & Volume:** *"Pause"*, *"Resume"*, *"Next track"*, *"Previous song"*, *"Volume up/down"*, *"Set volume to 40%"*, *"Mute / Unmute"*.
@@ -75,6 +75,7 @@ Microphone (16 kHz PCM, mono)
 │   ├── gemini_stt.py           # gemini-3.5-transcribe-live WebSocket STT + barge-in snippet STT
 │   ├── gemini_tts.py           # Streaming Gemini TTS + 429 rotation + edge-tts fallback
 │   ├── stop_intent.py          # Fast multilingual stop matcher + gemini-3.5-flash-lite fallback
+│   ├── hotkey.py               # Global Win32 RegisterHotKey listener (Ctrl+Shift+X stop)
 │   ├── local_actions.py        # Alexa-style local Windows control (YouTube, media, volume, apps, timers)
 │   ├── muse_bridge.py          # Pluggable Muse backend (muse_cli, webhook, meta_api, echo)
 │   ├── overlay.py              # PyQt6 Siri-style top-center overlay widget & controller
@@ -178,6 +179,7 @@ Or double-click **`start_jarvis.bat`** to launch silently in the background.
 | `FOLLOWUP_WINDOW_SECONDS` | `4.0` | Seconds to stay listening after a reply (`0` to disable) |
 | `SPEECH_RMS_THRESHOLD` | `300` | Mic RMS threshold for speech/silence detection |
 | `BARGE_IN_RMS_THRESHOLD` | `520` | Higher RMS threshold to detect speech over TTS speaker echo |
+| `STOP_HOTKEY` | `ctrl+shift+x` | Global hotkey to stop listening/thinking/speaking mid-turn |
 | `ENABLE_OVERLAY` | `true` | Enable/disable the top-center Siri overlay |
 
 ---

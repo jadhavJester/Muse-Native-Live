@@ -67,6 +67,7 @@ class Settings:
     audio_output_device: int | None = None
     play_chimes: bool = True
     enable_overlay: bool = True
+    stop_hotkey: str = "ctrl+shift+x"
     log_level: str = "INFO"
 
     @classmethod
@@ -110,5 +111,6 @@ class Settings:
             audio_output_device=_parse_optional_int(os.getenv("AUDIO_OUTPUT_DEVICE")),
             play_chimes=_parse_bool(os.getenv("PLAY_CHIMES"), True),
             enable_overlay=_parse_bool(os.getenv("ENABLE_OVERLAY"), True),
+            stop_hotkey=os.getenv("STOP_HOTKEY", "ctrl+shift+x").strip(),
             log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper(),
         )

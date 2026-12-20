@@ -13,6 +13,7 @@ from jarvis.audio import MicStream, play_chime, rms_int16
 from jarvis.config import Settings
 from jarvis.gemini_stt import GeminiLiveSTT
 from jarvis.gemini_tts import GeminiTTS
+from jarvis.hotkey import GlobalHotkeyListener
 from jarvis.local_actions import LocalActionRouter, TimerManager
 from jarvis.muse_bridge import MuseBridge, MuseBridgeError, create_muse_bridge
 from jarvis.stop_intent import INSTANT_VOSK_STOP_WORDS, StopIntentDetector
@@ -47,6 +48,19 @@ class JarvisDaemon:
         self.timers = TimerManager(on_fire=self._on_timer_fire)
         self.local_actions = local_actions or LocalActionRouter(settings, timers=self.timers)
         self._stop_event = asyncio.Event()
+        self._turn_cancel = asyncio.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def cancel_active_turn(self) -> None:
+        """Immediately abort active listening, Muse wait, or TTS and hide overlay."""
+        if not self._turn_cancel.is_set():
+            log.info("Turn cancelled via stop hotkey.")
+            self._turn_cancel.set()
+            self.overlay.set_state("idle")
+
+    def _on_hotkey_pressed(self) -> None:
+        if self._loop is not None:
+            self._loop.call_soon_threadsafe(self.cancel_active_turn)
 
     async def _on_timer_fire(self, message: str) -> None:
         log.info("Timer fired: %s", message)
@@ -77,10 +91,13 @@ class JarvisDaemon:
 
         Returns True if a real utterance was processed (so a follow-up window can open).
         """
+        self._turn_cancel.clear()
         if show_listening_immediately:
             self.overlay.set_state("listening", "Listening...")
 
         def _on_interim(txt: str) -> None:
+            if self._turn_cancel.is_set():
+                return
             if not show_listening_immediately:
                 self.overlay.set_state("listening", txt)
             else:
@@ -91,7 +108,12 @@ class JarvisDaemon:
             initial_wait_seconds=initial_wait_seconds,
             on_interim=_on_interim,
             on_level=lambda lvl: self.overlay.set_level(lvl) if show_listening_immediately else None,
+            cancel_event=self._turn_cancel,
         )
+        if self._turn_cancel.is_set():
+            await self._chime("ack")
+            self.overlay.set_state("idle")
+            return False
         if not transcript:
             log.debug("No speech detected during turn.")
             self.overlay.set_state("idle")
@@ -170,9 +192,19 @@ class JarvisDaemon:
         watch_task = asyncio.create_task(
             self._watch_for_stop(mic, cancel_event, grace_seconds=0.3, spoken_text="")
         )
+        async def _combined_cancel_watcher() -> None:
+            while (
+                not cancel_event.is_set()
+                and not self._stop_event.is_set()
+                and not self._turn_cancel.is_set()
+            ):
+                await asyncio.sleep(0.05)
+            cancel_event.set()
+
+        cancel_bridge = asyncio.create_task(_combined_cancel_watcher())
         try:
             done, pending = await asyncio.wait(
-                {muse_task, watch_task},
+                {muse_task, watch_task, cancel_bridge},
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if cancel_event.is_set():
@@ -186,6 +218,11 @@ class JarvisDaemon:
             return reply, False
         finally:
             cancel_event.set()
+            cancel_bridge.cancel()
+            try:
+                await cancel_bridge
+            except asyncio.CancelledError:
+                pass
             if not watch_task.done():
                 watch_task.cancel()
                 try:
@@ -287,7 +324,11 @@ class JarvisDaemon:
         watch_task: asyncio.Task[None] | None = None
 
         async def _combined_cancel_watcher() -> None:
-            while not tts_cancel.is_set() and not self._stop_event.is_set():
+            while (
+                not tts_cancel.is_set()
+                and not self._stop_event.is_set()
+                and not self._turn_cancel.is_set()
+            ):
                 await asyncio.sleep(0.05)
             tts_cancel.set()
 
@@ -351,12 +392,21 @@ class JarvisDaemon:
             log.warning("GEMINI_API_KEY is missing or placeholder! Update .env before speaking.")
 
         loop = asyncio.get_running_loop()
+        self._loop = loop
         for sig in (signal.SIGINT, signal.SIGTERM):
             try:
                 loop.add_signal_handler(sig, self.request_stop)
             except (NotImplementedError, ValueError):
                 # Windows event loops and worker threads do not support add_signal_handler
                 pass
+
+        hotkey_listener: GlobalHotkeyListener | None = None
+        if self.settings.stop_hotkey:
+            hotkey_listener = GlobalHotkeyListener(
+                self.settings.stop_hotkey,
+                self._on_hotkey_pressed,
+            )
+            hotkey_listener.start()
 
         phrase = self.settings.wake_word_model.replace("_", " ").title()
         await self._chime("ready")
@@ -365,76 +415,85 @@ class JarvisDaemon:
             phrase,
         )
 
-        while not self._stop_event.is_set():
-            try:
-                with MicStream(
-                    sample_rate=self.settings.input_sample_rate,
-                    device=self.settings.audio_input_device,
-                ) as mic:
-                    log.info(
-                        "Microphone stream active (device=%s, rate=%d Hz).",
-                        self.settings.audio_input_device or "default",
-                        self.settings.input_sample_rate,
-                    )
-                    stalled_reads = 0
-                    while not self._stop_event.is_set():
-                        try:
-                            chunk = await mic.read(timeout=0.3)
-                            stalled_reads = 0
-                        except asyncio.TimeoutError:
-                            stalled_reads += 1
-                            if stalled_reads >= 10:
-                                log.warning("Microphone stalled (e.g. sleep/device change); reopening...")
-                                break
-                            continue
+        try:
+            while not self._stop_event.is_set():
+                try:
+                    with MicStream(
+                        sample_rate=self.settings.input_sample_rate,
+                        device=self.settings.audio_input_device,
+                    ) as mic:
+                        log.info(
+                            "Microphone stream active (device=%s, rate=%d Hz).",
+                            self.settings.audio_input_device or "default",
+                            self.settings.input_sample_rate,
+                        )
+                        stalled_reads = 0
+                        while not self._stop_event.is_set():
+                            try:
+                                chunk = await mic.read(timeout=0.3)
+                                stalled_reads = 0
+                            except asyncio.TimeoutError:
+                                stalled_reads += 1
+                                if stalled_reads >= 10:
+                                    log.warning("Microphone stalled (e.g. sleep/device change); reopening...")
+                                    break
+                                continue
 
-                        triggered, score = self.wake.process(chunk)
-                        if not triggered:
-                            if score >= 0.25:
-                                log.info("Wake near-miss (score=%.2f < threshold=%.2f)", score, self.settings.wake_word_threshold)
-                            continue
+                            triggered, score = self.wake.process(chunk)
+                            if not triggered:
+                                if score >= 0.25:
+                                    log.info("Wake near-miss (score=%.2f < threshold=%.2f)", score, self.settings.wake_word_threshold)
+                                continue
 
-                        log.info("Wake word detected ('%s', score=%.2f)!", phrase, score)
-                        try:
-                            # Start the 'drrrrrn' wake chime immediately, then pop the Siri
-                            # animation ~70 ms later so the pill blooms right with the sound.
-                            dur = await self._chime("wake", blocking=False)
-                            await asyncio.sleep(0.07)
-                            self.overlay.set_state("listening", "Listening...")
-                            if dur > 0.07:
-                                await asyncio.sleep(min(0.28, dur - 0.07))
-                            mic.drain()
+                            log.info("Wake word detected ('%s', score=%.2f)!", phrase, score)
+                            try:
+                                self._turn_cancel.clear()
+                                # Start the 'drrrrrn' wake chime immediately, then pop the Siri
+                                # animation ~70 ms later so the pill blooms right with the sound.
+                                dur = await self._chime("wake", blocking=False)
+                                await asyncio.sleep(0.07)
+                                if not self._turn_cancel.is_set():
+                                    self.overlay.set_state("listening", "Listening...")
+                                if dur > 0.07 and not self._turn_cancel.is_set():
+                                    await asyncio.sleep(min(0.28, dur - 0.07))
+                                mic.drain()
 
-                            # First turn right after wake word
-                            had_turn = await self.handle_turn(mic, initial_wait_seconds=6.5)
+                                # First turn right after wake word
+                                had_turn = False
+                                if not self._turn_cancel.is_set():
+                                    had_turn = await self.handle_turn(mic, initial_wait_seconds=6.5)
 
-                            # Keep listening briefly for a follow-up; if silent, disappear and wait for wake word.
-                            if had_turn and self.settings.followup_window_seconds > 0:
-                                while not self._stop_event.is_set():
-                                    mic.drain()
-                                    log.debug(
-                                        "Follow-up window open (%.1fs)...",
-                                        self.settings.followup_window_seconds,
-                                    )
-                                    follow_ok = await self.handle_turn(
-                                        mic,
-                                        initial_wait_seconds=self.settings.followup_window_seconds,
-                                        show_listening_immediately=True,
-                                    )
-                                    if not follow_ok:
-                                        break
-                        except Exception as exc:
-                            log.exception("Turn failed (continuing background loop): %s", exc)
-                            await self._chime("error")
-                        finally:
-                            # Hide overlay smoothly and settle so speaker tail audio never retriggers wake word
-                            self.overlay.set_state("idle")
-                            await asyncio.sleep(0.25)
-                            mic.drain()
-                            self.wake.reset()
-                            log.info("Listening for '%s'...", phrase)
-            except Exception as exc:
-                if self._stop_event.is_set():
-                    break
-                log.error("Audio stream error (%s); retrying in 2s...", exc)
-                await asyncio.sleep(2.0)
+                                # Keep listening briefly for a follow-up; if silent, disappear and wait for wake word.
+                                if had_turn and self.settings.followup_window_seconds > 0:
+                                    while not self._stop_event.is_set() and not self._turn_cancel.is_set():
+                                        mic.drain()
+                                        log.debug(
+                                            "Follow-up window open (%.1fs)...",
+                                            self.settings.followup_window_seconds,
+                                        )
+                                        follow_ok = await self.handle_turn(
+                                            mic,
+                                            initial_wait_seconds=self.settings.followup_window_seconds,
+                                            show_listening_immediately=True,
+                                        )
+                                        if not follow_ok:
+                                            break
+                            except Exception as exc:
+                                log.exception("Turn failed (continuing background loop): %s", exc)
+                                await self._chime("error")
+                            finally:
+                                # Hide overlay smoothly and settle so speaker tail audio never retriggers wake word
+                                self._turn_cancel.clear()
+                                self.overlay.set_state("idle")
+                                await asyncio.sleep(0.25)
+                                mic.drain()
+                                self.wake.reset()
+                                log.info("Listening for '%s'...", phrase)
+                except Exception as exc:
+                    if self._stop_event.is_set():
+                        break
+                    log.error("Audio stream error (%s); retrying in 2s...", exc)
+                    await asyncio.sleep(2.0)
+        finally:
+            if hotkey_listener is not None:
+                hotkey_listener.stop()

@@ -63,6 +63,7 @@ class GeminiLiveSTT:
         initial_wait_seconds: float = 6.0,
         on_interim: Callable[[str], None] | None = None,
         on_level: Callable[[float], None] | None = None,
+        cancel_event: asyncio.Event | None = None,
     ) -> str:
         """Capture one spoken utterance from `mic` and return its finalized transcript.
 
@@ -94,6 +95,8 @@ class GeminiLiveSTT:
                 nonlocal last_voice_time
                 try:
                     while not stop_sending.is_set():
+                        if cancel_event is not None and cancel_event.is_set():
+                            break
                         now = time.monotonic()
                         elapsed = now - start_time
                         if elapsed >= max_duration:
@@ -167,10 +170,12 @@ class GeminiLiveSTT:
             send_task = asyncio.create_task(_send_loop())
             recv_task = asyncio.create_task(_recv_loop())
 
+            if cancel_event is not None and cancel_event.is_set():
+                return ""
             try:
                 await send_task
                 # Allow a short grace period for the final transcript flush
-                if speech_started.is_set():
+                if speech_started.is_set() and not (cancel_event is not None and cancel_event.is_set()):
                     try:
                         await asyncio.wait_for(done_receiving.wait(), timeout=2.0)
                     except asyncio.TimeoutError:
@@ -184,6 +189,8 @@ class GeminiLiveSTT:
                     except asyncio.CancelledError:
                         pass
 
+        if cancel_event is not None and cancel_event.is_set():
+            return ""
         transcript = " ".join(final_segments).strip()
         if not transcript and last_interim:
             transcript = last_interim.strip()
