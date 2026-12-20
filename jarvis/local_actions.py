@@ -230,10 +230,10 @@ class LocalActionRouter:
         low = re.sub(r"[.!?]+$", "", text.strip()).lower().strip()
 
         # --- Time & Date ---
-        if re.fullmatch(r"(what(?:'s| is) the )?(current )?time( is it)?( right now| now)?", low):
+        if re.fullmatch(r"(?:what(?:'s| is)? (?:the )?)?(?:current )?time(?: is it)?(?: right now| now)?", low):
             now = datetime.datetime.now().strftime("%I:%M %p").lstrip("0")
             return ActionResult(True, f"It's {now}, sir.")
-        if re.fullmatch(r"(what(?:'s| is) )?(today'?s |the )?(date|day)( today| is it)?", low):
+        if re.fullmatch(r"(?:what(?:'s| is)? )?(?:today'?s |the )?(?:date|day)(?: today| is it)?", low):
             today = datetime.datetime.now().strftime("%A, %B %d, %Y").replace(" 0", " ")
             return ActionResult(True, f"Today is {today}, sir.")
 
