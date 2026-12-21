@@ -16,6 +16,7 @@ def _print_help() -> None:
         "Usage:\n"
         "  jarvis              Start Jarvis (runs setup wizard on first launch)\n"
         "  jarvis setup        Interactive setup wizard (wake word, API key, hotkeys, muse-cli)\n"
+        "  jarvis doctor       Run full Feynman-style diagnostics (API, audio, muse-cli)\n"
         "  jarvis start        Start Jarvis in foreground\n"
         "  jarvis background   Start Jarvis silently in background (Windows Task Scheduler)\n"
         "  jarvis status       Check running status & auto-start\n"
@@ -38,6 +39,11 @@ def main(argv: list[str] | None = None) -> int:
         from jarvis.setup_wizard import run_setup_wizard
 
         return run_setup_wizard()
+
+    if cmd == "doctor":
+        from jarvis.setup_wizard import run_doctor
+
+        return run_doctor()
 
     app_dir = get_app_dir()
     env_file = app_dir / ".env"

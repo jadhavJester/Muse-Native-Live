@@ -1,4 +1,4 @@
-"""Interactive CLI setup wizard for Jarvis (auto-detect, muse-cli, wake word, keys, hotkeys)."""
+"""Feynman-inspired interactive CLI setup wizard & diagnostics (`jarvis setup`, `jarvis doctor`)."""
 
 from __future__ import annotations
 
@@ -8,11 +8,48 @@ import subprocess
 import sys
 from pathlib import Path
 
-from colorama import Fore, Style, init as colorama_init
 from dotenv import dotenv_values
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+from rich.text import Text
 
 from jarvis.hotkey import parse_hotkey
 from jarvis.paths import get_app_dir
+
+console = Console()
+
+_Q_STYLE = None
+
+
+def _get_q_style():
+    global _Q_STYLE
+    if _Q_STYLE is None:
+        from questionary import Style
+
+        _Q_STYLE = Style(
+            [
+                ("qmark", "fg:#38bdf8 bold"),
+                ("question", "bold"),
+                ("answer", "fg:#a78bfa bold"),
+                ("pointer", "fg:#38bdf8 bold"),
+                ("highlighted", "fg:#38bdf8 bold"),
+                ("selected", "fg:#34d399"),
+                ("instruction", "fg:#64748b"),
+            ]
+        )
+    return _Q_STYLE
+
+
+def _rail_step(step_num: int, total: int, title: str) -> None:
+    console.print()
+    console.print(f"[bold cyan]◇[/]  [bold white]Step {step_num}/{total} — {title}[/]")
+    console.print("[dim]│[/]")
+
+
+def _rail_note(label: str, value: str, ok: bool = True) -> None:
+    dot = "[green]●[/]" if ok else "[yellow]●[/]"
+    console.print(f"[dim]│[/]  {dot} [dim]{label}:[/] {value}")
 
 
 def _find_muse_cli() -> str | None:
@@ -26,18 +63,8 @@ def _find_muse_cli() -> str | None:
     return None
 
 
-def _prompt(label: str, default: str = "", secret: bool = False) -> str:
-    suffix = f" [{('****' + default[-4:]) if (secret and len(default) > 6) else default}]" if default else ""
-    raw = input(f"{Fore.CYAN}{label}{Style.RESET_ALL}{suffix}: ").strip()
-    return raw if raw else default
-
-
-def _prompt_bool(label: str, default: bool = True) -> bool:
-    hint = "Y/n" if default else "y/N"
-    raw = input(f"{Fore.CYAN}{label}{Style.RESET_ALL} [{hint}]: ").strip().lower()
-    if not raw:
-        return default
-    return raw in {"y", "yes", "1", "true", "on"}
+def _is_interactive_tty() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
 
 
 def _prompt_mcq(
@@ -47,7 +74,7 @@ def _prompt_mcq(
     allow_custom: bool = True,
     custom_label: str = "Enter custom value",
 ) -> str:
-    """Display a numbered MCQ menu with (Recommended) default and optional custom entry."""
+    """Feynman/Clack-style arrow-key selector (falls back to numbered input in non-TTY)."""
     default_idx = 0
     if default_value is not None:
         for idx, (val, _) in enumerate(choices):
@@ -55,9 +82,35 @@ def _prompt_mcq(
                 default_idx = idx
                 break
 
-    print(f"  {Fore.CYAN}{label}:{Style.RESET_ALL}")
+    if _is_interactive_tty():
+        import questionary
+
+        q_choices = [questionary.Choice(title=desc, value=val) for val, desc in choices]
+        if allow_custom:
+            q_choices.append(questionary.Choice(title="Custom...", value="__CUSTOM__"))
+
+        picked = questionary.select(
+            label,
+            choices=q_choices,
+            default=q_choices[default_idx],
+            style=_get_q_style(),
+            qmark="◆",
+            pointer="❯",
+            instruction="(↑/↓ arrows, Enter to select)",
+        ).ask()
+        if picked is None:
+            raise KeyboardInterrupt
+        if picked == "__CUSTOM__":
+            val = questionary.text(custom_label, style=_get_q_style(), qmark="◆").ask()
+            if val is None:
+                raise KeyboardInterrupt
+            return val.strip() or choices[default_idx][0]
+        return picked
+
+    # Non-TTY fallback (used by automated tests or piped stdin)
+    print(f"  {label}:")
     for idx, (_, desc) in enumerate(choices, start=1):
-        marker = f"{Fore.GREEN}*{Style.RESET_ALL}" if (idx - 1) == default_idx else " "
+        marker = "*" if (idx - 1) == default_idx else " "
         print(f"   {marker} {idx}) {desc}")
     custom_num = len(choices) + 1
     if allow_custom:
@@ -72,10 +125,39 @@ def _prompt_mcq(
             if 1 <= pick <= len(choices):
                 return choices[pick - 1][0]
             if allow_custom and pick == custom_num:
-                val = input(f"  {Fore.CYAN}{custom_label}{Style.RESET_ALL}: ").strip()
+                val = input(f"  {custom_label}: ").strip()
                 if val:
                     return val
-        print(f"  {Fore.RED}Please enter a number from 1 to {custom_num if allow_custom else len(choices)}.{Style.RESET_ALL}")
+        print(f"  Please enter a number from 1 to {custom_num if allow_custom else len(choices)}.")
+
+
+def _prompt_bool(label: str, default: bool = True) -> bool:
+    if _is_interactive_tty():
+        import questionary
+
+        ans = questionary.confirm(label, default=default, style=_get_q_style(), qmark="◆").ask()
+        if ans is None:
+            raise KeyboardInterrupt
+        return bool(ans)
+    hint = "Y/n" if default else "y/N"
+    raw = input(f"{label} [{hint}]: ").strip().lower()
+    if not raw:
+        return default
+    return raw in {"y", "yes", "1", "true", "on"}
+
+
+def _prompt_secret(label: str, default: str = "") -> str:
+    if _is_interactive_tty():
+        import questionary
+
+        hint = f" (press Enter to keep ****{default[-4:]})" if len(default) > 6 else ""
+        val = questionary.password(f"{label}{hint}", style=_get_q_style(), qmark="◆").ask()
+        if val is None:
+            raise KeyboardInterrupt
+        return val.strip() or default
+    suffix = f" [****{default[-4:]}]" if len(default) > 6 else ""
+    raw = input(f"{label}{suffix}: ").strip()
+    return raw or default
 
 
 def _prompt_hotkey_mcq(label: str, choices: list[tuple[str, str]], default_value: str) -> str:
@@ -93,7 +175,7 @@ def _prompt_hotkey_mcq(label: str, choices: list[tuple[str, str]], default_value
             parse_hotkey(picked)
             return picked.lower()
         except ValueError as exc:
-            print(f"  {Fore.RED}Invalid hotkey ({exc}). Try again.{Style.RESET_ALL}")
+            console.print(f"[red]  Invalid hotkey ({exc}). Try again.[/]")
 
 
 def _validate_gemini_key(api_key: str) -> tuple[bool, str]:
@@ -110,20 +192,21 @@ def _validate_gemini_key(api_key: str) -> tuple[bool, str]:
 
 
 def _install_muse_cli() -> bool:
-    print(f"{Fore.YELLOW}Installing muse-cli...{Style.RESET_ALL}")
     uv = shutil.which("uv")
     cmd = [uv, "tool", "install", "muse-cli"] if uv else [sys.executable, "-m", "pip", "install", "muse-cli"]
-    res = subprocess.run(cmd)
+    with console.status("[cyan]Installing muse-cli...[/]", spinner="dots"):
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if res.returncode != 0:
+        console.print(f"[red]{res.stdout}[/]")
     return res.returncode == 0
 
 
 def _link_muse_account(muse_bin: str) -> None:
-    print(f"{Fore.YELLOW}Linking your personal muse.ai account (reading browser session)...{Style.RESET_ALL}")
+    console.print("[cyan]│[/]  Extracting browser session (`muse-cli auth export`)...")
     res = subprocess.run([muse_bin, "auth", "export"])
     if res.returncode != 0:
-        print(
-            f"{Fore.YELLOW}Auto-export didn't complete. You can run `{muse_bin} auth export` "
-            f"or `{muse_bin} auth import` later after signing into muse.ai in Chrome/Edge.{Style.RESET_ALL}"
+        console.print(
+            f"[yellow]│  Auto-export didn't complete. Sign into muse.ai in Chrome/Edge and run `{muse_bin} auth export` later.[/]"
         )
 
 
@@ -169,50 +252,48 @@ def _detect_audio_summary() -> tuple[str, str]:
 
 
 def run_setup_wizard(env_path: Path | None = None) -> int:
-    """Run the interactive CLI setup wizard and save `.env`."""
-    colorama_init(autoreset=True)
+    """Run the Feynman-style interactive CLI setup wizard and save `.env`."""
     app_dir = get_app_dir()
     target_env = env_path or (app_dir / ".env")
     existing = {k: (v or "") for k, v in dotenv_values(target_env).items()} if target_env.exists() else {}
 
-    print()
-    print(f"{Fore.MAGENTA}{Style.BRIGHT}=============================================={Style.RESET_ALL}")
-    print(f"{Fore.MAGENTA}{Style.BRIGHT}   Jarvis (Muse-Native-Live) Setup Wizard     {Style.RESET_ALL}")
-    print(f"{Fore.MAGENTA}{Style.BRIGHT}=============================================={Style.RESET_ALL}")
-    print(f"Config location: {target_env}\n")
+    title = Text("JARVIS SETUP", style="bold white")
+    subtitle = Text(f"Muse-Native-Live  ·  Config: {target_env}", style="dim")
+    console.print()
+    console.print(Panel.fit(Text.assemble(title, "\n", subtitle), border_style="bright_cyan", padding=(0, 2)))
 
-    # 1. Auto-detection
-    print(f"{Fore.CYAN}[1/5] Auto-detecting environment...{Style.RESET_ALL}")
+    # Step 1: Environment & Muse.ai
+    _rail_step(1, 5, "Environment & Muse.ai Account")
     inp_info, out_info = _detect_audio_summary()
-    print(f"  Python      : {sys.version.split()[0]}")
-    print(f"  Mic (in)    : {inp_info}")
-    print(f"  Speaker(out): {out_info}")
+    _rail_note("Python", sys.version.split()[0])
+    _rail_note("Microphone", inp_info)
+    _rail_note("Speaker", out_info)
 
     muse_bin = _find_muse_cli()
     if muse_bin:
-        print(f"  {Fore.GREEN}muse-cli    : Found at {muse_bin}{Style.RESET_ALL}")
+        _rail_note("muse-cli", muse_bin, ok=True)
     else:
-        print(f"  {Fore.YELLOW}muse-cli    : Not found{Style.RESET_ALL}")
-        if _prompt_bool("  Install muse-cli now (to connect your personal muse.ai account)?", True):
+        _rail_note("muse-cli", "not found", ok=False)
+        if _prompt_bool("Install muse-cli now (connects your personal muse.ai account)?", True):
             if _install_muse_cli():
                 muse_bin = _find_muse_cli()
-                print(f"  {Fore.GREEN}muse-cli installed!{Style.RESET_ALL}")
+                _rail_note("muse-cli", f"installed ({muse_bin})", ok=True)
             else:
-                print(f"  {Fore.RED}muse-cli install failed; you can install it manually later.{Style.RESET_ALL}")
+                _rail_note("muse-cli", "install failed (can install manually later)", ok=False)
 
-    if muse_bin and _prompt_bool("  Link/refresh your muse.ai browser login now (`muse-cli auth export`)?", False):
+    if muse_bin and _prompt_bool("Link/refresh your muse.ai browser login now (`muse-cli auth export`)?", False):
         _link_muse_account(muse_bin)
 
     muse_backend = existing.get("MUSE_BACKEND", "muse_cli" if muse_bin else "echo")
     if not muse_bin and muse_backend == "muse_cli":
         muse_backend = "echo"
 
-    # 2. Custom wake word
-    print(f"\n{Fore.CYAN}[2/5] Wake Word{Style.RESET_ALL}")
+    # Step 2: Wake Word
+    _rail_step(2, 5, "Wake Word")
     raw_engine = existing.get("WAKE_WORD_ENGINE", "vosk").lower()
     default_engine = raw_engine if raw_engine in {"vosk", "openwakeword"} else "vosk"
     wake_engine = _prompt_mcq(
-        "Wake-word engine",
+        "Select wake-word engine",
         [
             ("vosk", "Vosk (Recommended — 100% offline, supports any single word like 'jarvis')"),
             ("openwakeword", "openWakeWord (pre-trained 'hey_jarvis', 'alexa', 'hey_mycroft')"),
@@ -222,9 +303,10 @@ def run_setup_wizard(env_path: Path | None = None) -> int:
     )
     if wake_engine == "vosk":
         wake_model = _prompt_mcq(
-            "Wake word",
+            "Select wake word",
             [
                 ("jarvis", "jarvis (Recommended)"),
+                ("alfred", "alfred"),
                 ("friday", "friday"),
                 ("nova", "nova"),
                 ("computer", "computer"),
@@ -233,9 +315,17 @@ def run_setup_wizard(env_path: Path | None = None) -> int:
             allow_custom=True,
             custom_label="Enter custom wake word",
         ).lower()
+        try:
+            from jarvis.wake_word import VoskWakeWordDetector
+
+            with console.status(f"[cyan]Preparing offline Vosk model for '{wake_model}'...[/]", spinner="dots"):
+                VoskWakeWordDetector(phrase=wake_model).load()
+            _rail_note("Wake model", f"ready ('{wake_model}')")
+        except Exception as exc:
+            _rail_note("Wake model", f"will download on first run ({exc})", ok=False)
     else:
         wake_model = _prompt_mcq(
-            "Wake-word model",
+            "Select openWakeWord model",
             [
                 ("hey_jarvis", "hey_jarvis (Recommended)"),
                 ("alexa", "alexa"),
@@ -246,40 +336,33 @@ def run_setup_wizard(env_path: Path | None = None) -> int:
             custom_label="Enter custom openWakeWord model",
         ).lower()
 
-    if wake_engine == "vosk":
-        try:
-            from jarvis.wake_word import VoskWakeWordDetector
-
-            print("  Ensuring offline Vosk wake-word model is downloaded...")
-            VoskWakeWordDetector(phrase=wake_model).load()
-            print(f"  {Fore.GREEN}Wake word '{wake_model}' ready!{Style.RESET_ALL}")
-        except Exception as exc:
-            print(f"  {Fore.YELLOW}Could not preload Vosk model now ({exc}); it will download on first run.{Style.RESET_ALL}")
-
-    # 3. Gemini API key & voice
-    print(f"\n{Fore.CYAN}[3/5] Gemini Live STT & TTS{Style.RESET_ALL}")
+    # Step 3: Gemini Live STT & TTS
+    _rail_step(3, 5, "Gemini Live STT & TTS")
     cur_key = existing.get("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", ""))
     if cur_key == "your_gemini_api_key_here":
         cur_key = ""
     while True:
-        gemini_key = _prompt("  GEMINI_API_KEY (from https://aistudio.google.com/apikey)", cur_key, secret=True)
+        gemini_key = _prompt_secret("GEMINI_API_KEY (from https://aistudio.google.com/apikey)", cur_key)
         if not gemini_key:
-            print(f"  {Fore.YELLOW}Skipped validation (add GEMINI_API_KEY to .env before running).{Style.RESET_ALL}")
+            _rail_note("GEMINI_API_KEY", "skipped (add to .env before running)", ok=False)
             break
-        if _prompt_bool("  Verify GEMINI_API_KEY now?", True):
-            ok, msg = _validate_gemini_key(gemini_key)
+        if _prompt_bool("Verify GEMINI_API_KEY live?", True):
+            with console.status("[cyan]Verifying Gemini API key...[/]", spinner="dots"):
+                ok, msg = _validate_gemini_key(gemini_key)
             if ok:
-                print(f"  {Fore.GREEN}{msg}{Style.RESET_ALL}")
+                _rail_note("GEMINI_API_KEY", msg, ok=True)
                 break
-            print(f"  {Fore.RED}Validation failed: {msg}{Style.RESET_ALL}")
-            if not _prompt_bool("  Re-enter GEMINI_API_KEY?", True):
+            _rail_note("GEMINI_API_KEY", f"failed ({msg})", ok=False)
+            if not _prompt_bool("Re-enter GEMINI_API_KEY?", True):
                 break
             cur_key = ""
         else:
             break
 
+    raw_voice = existing.get("GEMINI_TTS_VOICE", "Fenrir")
+    default_voice = raw_voice if raw_voice in {"Fenrir", "Charon", "Puck", "Kore", "Aoede"} else "Fenrir"
     tts_voice = _prompt_mcq(
-        "Gemini TTS voice",
+        "Select Gemini TTS voice",
         [
             ("Fenrir", "Fenrir (Recommended — deep, crisp Jarvis-style male)"),
             ("Charon", "Charon (calm, informative male)"),
@@ -287,12 +370,12 @@ def run_setup_wizard(env_path: Path | None = None) -> int:
             ("Kore", "Kore (clear, natural female)"),
             ("Aoede", "Aoede (warm, conversational female)"),
         ],
-        default_value=existing.get("GEMINI_TTS_VOICE", "Fenrir"),
+        default_value=default_voice,
         allow_custom=True,
         custom_label="Enter Gemini voice name",
     )
     stt_langs = _prompt_mcq(
-        "Speech recognition languages",
+        "Select speech recognition languages",
         [
             ("", "Auto-detect 85+ languages (Recommended — English, Hindi, Hinglish, etc.)"),
             ("en-US", "English only (en-US)"),
@@ -303,8 +386,8 @@ def run_setup_wizard(env_path: Path | None = None) -> int:
         custom_label="Comma-separated BCP-47 codes (e.g. en-US,es-ES)",
     )
 
-    # 4. Custom hotkeys
-    print(f"\n{Fore.CYAN}[4/5] Custom Hotkeys{Style.RESET_ALL}")
+    # Step 4: Custom Hotkeys
+    _rail_step(4, 5, "Custom Hotkeys")
     stop_hotkey = _prompt_hotkey_mcq(
         "Global STOP hotkey (cancels listening, thinking, or TTS anytime)",
         [
@@ -324,12 +407,42 @@ def run_setup_wizard(env_path: Path | None = None) -> int:
         default_value=existing.get("FINISH_HOTKEY", "enter"),
     )
 
-    # 5. Overlay & auto-start
-    print(f"\n{Fore.CYAN}[5/5] Overlay & Startup{Style.RESET_ALL}")
-    enable_overlay = _prompt_bool(
-        "  Enable Siri-style top-center overlay below camera?",
-        existing.get("ENABLE_OVERLAY", "true").lower() != "false",
-    )
+    # Step 5: Overlay & Behavior
+    _rail_step(5, 5, "Overlay, Follow-Up & Startup")
+    if _is_interactive_tty():
+        import questionary
+
+        selected_toggles = questionary.checkbox(
+            "Select desktop experience options",
+            choices=[
+                questionary.Choice(
+                    "Siri-style top-center overlay below camera (Recommended)",
+                    value="overlay",
+                    checked=existing.get("ENABLE_OVERLAY", "true").lower() != "false",
+                ),
+                questionary.Choice(
+                    "Wake / acknowledge chimes (Recommended)",
+                    value="chimes",
+                    checked=existing.get("PLAY_CHIMES", "true").lower() != "false",
+                ),
+            ],
+            style=_get_q_style(),
+            qmark="◆",
+        ).ask()
+        if selected_toggles is None:
+            raise KeyboardInterrupt
+        enable_overlay = "overlay" in selected_toggles
+        play_chimes = "chimes" in selected_toggles
+    else:
+        enable_overlay = _prompt_bool(
+            "Enable Siri-style top-center overlay below camera?",
+            existing.get("ENABLE_OVERLAY", "true").lower() != "false",
+        )
+        play_chimes = _prompt_bool(
+            "Enable wake/acknowledge chimes?",
+            existing.get("PLAY_CHIMES", "true").lower() != "false",
+        )
+
     followup = _prompt_mcq(
         "Follow-up listening window after Jarvis replies",
         [
@@ -357,11 +470,20 @@ def run_setup_wizard(env_path: Path | None = None) -> int:
         "WAKE_WORD_MODEL": wake_model,
         "FOLLOWUP_WINDOW_SECONDS": followup,
         "ENABLE_OVERLAY": "true" if enable_overlay else "false",
+        "PLAY_CHIMES": "true" if play_chimes else "false",
         "STOP_HOTKEY": stop_hotkey,
         "FINISH_HOTKEY": finish_hotkey,
     }
     write_env_file(target_env, updates)
-    print(f"\n{Fore.GREEN}Saved configuration to {target_env}{Style.RESET_ALL}")
+
+    summary = Table(show_header=False, box=None, padding=(0, 2))
+    summary.add_row("[dim]Config file[/]", str(target_env))
+    summary.add_row("[dim]Wake word[/]", f"{wake_model} ({wake_engine})")
+    summary.add_row("[dim]Voice[/]", tts_voice)
+    summary.add_row("[dim]Stop / Send[/]", f"{stop_hotkey or 'off'} / {finish_hotkey or 'off'}")
+    summary.add_row("[dim]Muse backend[/]", muse_backend)
+    console.print()
+    console.print(Panel(summary, title="[bold green]Setup Saved[/]", border_style="green"))
 
     if sys.platform == "win32":
         ps_script = app_dir / "start_jarvis.ps1"
@@ -375,7 +497,79 @@ def run_setup_wizard(env_path: Path | None = None) -> int:
                     ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_script), "-Background"]
                 )
             else:
-                print("Run `jarvis` anytime to start!")
+                console.print("[cyan]Run `jarvis` anytime to launch![/]")
 
-    print(f"\n{Fore.GREEN}Setup complete! Say '{wake_model.title()}' anytime.{Style.RESET_ALL}\n")
+    console.print(f"\n[bold green]└  Ready![/] Say [bold]'{wake_model.title()}'[/] anytime.\n")
     return 0
+
+
+def run_doctor() -> int:
+    """Feynman-style `jarvis doctor` diagnostics table."""
+    from jarvis.config import Settings
+
+    app_dir = get_app_dir()
+    env_path = app_dir / ".env"
+    settings = Settings.from_env(env_path if env_path.exists() else None)
+
+    table = Table(title="Jarvis Doctor", border_style="cyan")
+    table.add_column("Check", style="bold")
+    table.add_column("Status")
+    table.add_column("Details", style="dim")
+
+    all_ok = True
+
+    def _row(name: str, ok: bool, detail: str) -> None:
+        nonlocal all_ok
+        if not ok:
+            all_ok = False
+        badge = "[green]PASS[/]" if ok else "[red]FAIL[/]"
+        table.add_row(name, badge, detail)
+
+    _row("Config (.env)", env_path.exists(), str(env_path))
+
+    inp_info, out_info = _detect_audio_summary()
+    _row("Audio I/O", "error" not in inp_info, f"in={inp_info} | out={out_info}")
+
+    with console.status("[cyan]Checking Gemini API & Muse.ai...[/]", spinner="dots"):
+        key_ok, key_msg = _validate_gemini_key(settings.gemini_api_key)
+        _row("Gemini API Key", key_ok, key_msg)
+
+        muse_bin = _find_muse_cli()
+        if settings.muse_backend == "muse_cli":
+            if muse_bin:
+                env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+                kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+                res = subprocess.run(
+                    [muse_bin, "status"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=15,
+                    env=env,
+                    **kwargs,
+                )
+                _row("Muse.ai Account", res.returncode == 0, "Connected via muse-cli" if res.returncode == 0 else (res.stderr.strip() or "Run `muse-cli auth export`"))
+            else:
+                _row("Muse.ai Account", False, "muse-cli not installed")
+        else:
+            _row("Muse Backend", True, settings.muse_backend)
+
+    vosk_dir = app_dir / "models" / "vosk-model-small-en-us-0.15"
+    if settings.wake_word_engine == "vosk":
+        _row("Wake Word", vosk_dir.is_dir(), f"'{settings.wake_word_model}' (vosk {'cached' if vosk_dir.is_dir() else 'downloads on first run'})")
+    else:
+        _row("Wake Word", True, f"'{settings.wake_word_model}' ({settings.wake_word_engine})")
+
+    try:
+        if settings.stop_hotkey:
+            parse_hotkey(settings.stop_hotkey)
+        if settings.finish_hotkey:
+            parse_hotkey(settings.finish_hotkey)
+        _row("Hotkeys", True, f"stop={settings.stop_hotkey or 'off'}, send={settings.finish_hotkey or 'off'}")
+    except ValueError as exc:
+        _row("Hotkeys", False, str(exc))
+
+    console.print()
+    console.print(table)
+    console.print()
+    return 0 if all_ok else 1
