@@ -10,6 +10,10 @@
 
 [Quickstart](#quickstart) · [Capabilities](#capabilities) · [CLI Reference](#cli-reference) · [Architecture](#architecture) · [Configuration](#configuration)
 
+<br>
+
+<img src="assets/siri-overlay.jpg" alt="Jarvis Siri-Style Top-Center Overlay" width="520" />
+
 </div>
 
 ---
