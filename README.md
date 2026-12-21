@@ -48,15 +48,11 @@ Verify everything anytime with:
 jarvis doctor
 ```
 
-<details>
-<summary>Preview: Interactive CLI Setup Wizard (<code>jarvis setup</code>)</summary>
-<br>
+### Interactive CLI Setup (`jarvis setup`)
 
 ![Jarvis Setup Wizard — Wake Word Selection](assets/setup-wizard.jpg)
 
 ![Jarvis Setup Complete — Summary & Auto-Start](assets/setup-complete.jpg)
-
-</details>
 
 ---
 
