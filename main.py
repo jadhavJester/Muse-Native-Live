@@ -21,6 +21,7 @@ from jarvis.config import Settings
 from jarvis.daemon import JarvisDaemon
 from jarvis.gemini_tts import GeminiTTS
 from jarvis.muse_bridge import create_muse_bridge
+from jarvis.paths import get_app_dir
 
 
 def configure_logging(level: str, log_file: str | None = None) -> None:
@@ -99,12 +100,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--no-wake", action="store_true", help="Run one voice turn immediately without wake word")
     parser.add_argument("--no-overlay", action="store_true", help="Disable the Siri-like top-center visual overlay")
     parser.add_argument("--demo-overlay", action="store_true", help="Preview the Siri-like animation below your camera")
+    parser.add_argument("--setup", action="store_true", help="Run the interactive CLI setup wizard")
     parser.add_argument("--text", default=None, help="Send a text prompt to Muse (bypassing wake word & STT)")
     parser.add_argument("--speak", action="store_true", help="Also speak the reply via Gemini TTS (with --text)")
     return parser.parse_args()
 
 
-PID_FILE = Path(__file__).resolve().parent / "jarvis.pid"
+PID_FILE = get_app_dir() / "jarvis.pid"
 
 
 def _is_pid_running(pid: int) -> bool:
@@ -222,6 +224,11 @@ def _run_overlay_demo() -> int:
 
 def main() -> int:
     args = parse_args()
+    if args.setup:
+        from jarvis.setup_wizard import run_setup_wizard
+
+        return run_setup_wizard(Path(args.env) if args.env else None)
+
     settings = Settings.from_env(args.env)
     configure_logging(settings.log_level, log_file=args.log_file)
 

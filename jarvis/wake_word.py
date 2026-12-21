@@ -13,12 +13,13 @@ from pathlib import Path
 import numpy as np
 
 from jarvis.config import Settings
+from jarvis.paths import get_app_dir
 
 log = logging.getLogger(__name__)
 
 VOSK_SMALL_MODEL_NAME = "vosk-model-small-en-us-0.15"
 VOSK_SMALL_MODEL_URL = f"https://alphacephei.com/vosk/models/{VOSK_SMALL_MODEL_NAME}.zip"
-DEFAULT_MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
+DEFAULT_MODELS_DIR = get_app_dir() / "models"
 
 
 def _ensure_vosk_model(model_dir: Path = DEFAULT_MODELS_DIR, model_name: str = VOSK_SMALL_MODEL_NAME) -> Path:

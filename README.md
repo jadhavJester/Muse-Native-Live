@@ -64,6 +64,8 @@ Microphone (16 kHz PCM, mono)
 ```
 .
 ├── main.py                     # CLI entrypoint, Qt main thread + daemon worker, PID lock, rotating logs
+├── install.ps1                 # One-command Windows installer (winget Python/Git + setup wizard)
+├── pyproject.toml              # Package metadata exposing `jarvis` / `muse-jarvis` CLI commands
 ├── start_jarvis.ps1            # Unified launcher (-Background, -Stop, -Status, -InstallStartup)
 ├── start_jarvis.bat            # Double-click silent background launcher
 ├── start_jarvis_background.ps1 # Delegates to start_jarvis.ps1 -Background
@@ -78,6 +80,9 @@ Microphone (16 kHz PCM, mono)
 │   ├── stop_intent.py          # Fast multilingual stop matcher + gemini-3.5-flash-lite fallback
 │   ├── hotkey.py               # Global Win32 RegisterHotKey listener (Ctrl+Shift+X stop)
 │   ├── local_actions.py        # Alexa-style local Windows control (YouTube, media, volume, apps, timers)
+│   ├── setup_wizard.py         # Interactive CLI setup wizard (auto-detect, wake word, keys, hotkeys)
+│   ├── cli.py                  # `jarvis` console command router
+│   ├── paths.py                # Resolves repo or ~/.jarvis config/model paths
 │   ├── muse_bridge.py          # Pluggable Muse backend (muse_cli, webhook, meta_api, echo)
 │   ├── overlay.py              # PyQt6 Siri-style top-center overlay widget & controller
 │   ├── ui_events.py            # Thread-safe OverlayListener protocol & NullOverlay
@@ -92,7 +97,26 @@ Microphone (16 kHz PCM, mono)
 
 ---
 
-## Setup
+## Quick Install (One Command)
+
+### Option A: Windows One-Liner (Recommended — like `winget` / `npm`)
+
+Installs Python 3.12 + Git (if missing via `winget`), sets up Jarvis, and opens the **interactive CLI Setup Wizard** automatically:
+
+```powershell
+irm https://raw.githubusercontent.com/jadhavJester/Muse-Native-Live/main/install.ps1 | iex
+```
+
+### Option B: Install as a Python CLI Package (`pip` / `uv`)
+
+```powershell
+pip install git+https://github.com/jadhavJester/Muse-Native-Live.git
+jarvis setup
+```
+
+*(The wizard auto-detects your mic/speakers and `muse-cli`, offers to install/link `muse-cli`, and lets you customize your wake word, `GEMINI_API_KEY`, stop/send hotkeys, overlay, and Windows auto-start.)*
+
+### Option C: Manual Clone Setup
 
 ### 1. Create Virtual Environment & Install Dependencies
 

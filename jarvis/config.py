@@ -8,6 +8,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from jarvis.paths import get_app_dir
+
 
 def _parse_bool(value: str | None, default: bool) -> bool:
     if value is None or value == "":
@@ -76,7 +78,11 @@ class Settings:
         if env_path is not None:
             load_dotenv(env_path, override=False)
         else:
-            load_dotenv(override=False)
+            default_env = get_app_dir() / ".env"
+            if default_env.exists():
+                load_dotenv(default_env, override=False)
+            else:
+                load_dotenv(override=False)
 
         return cls(
             gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
