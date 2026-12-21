@@ -50,3 +50,21 @@ def test_prompt_mcq_default_and_custom(monkeypatch):
     answers = iter(["3", "nova"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     assert _prompt_mcq("Wake word", choices, allow_custom=True) == "nova"
+
+
+def test_cli_start_forwards_log_file(monkeypatch, tmp_path: Path):
+    import sys
+    import main as app_main
+
+    (tmp_path / ".env").write_text("GEMINI_API_KEY=test\n", encoding="utf-8")
+    monkeypatch.setattr("jarvis.cli.get_app_dir", lambda: tmp_path)
+    captured = {}
+
+    def _fake_main() -> int:
+        captured["argv"] = list(sys.argv)
+        return 0
+
+    monkeypatch.setattr(app_main, "main", _fake_main)
+    rc = cli_main(["start", "--log-file", str(tmp_path / "jarvis.log")])
+    assert rc == 0
+    assert captured["argv"] == ["jarvis", "--log-file", str(tmp_path / "jarvis.log")]

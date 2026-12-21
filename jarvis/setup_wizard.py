@@ -486,18 +486,18 @@ def run_setup_wizard(env_path: Path | None = None) -> int:
     console.print(Panel(summary, title="[bold green]Setup Saved[/]", border_style="green"))
 
     if sys.platform == "win32":
-        ps_script = app_dir / "start_jarvis.ps1"
-        if ps_script.exists() and _prompt_bool("Enable auto-start when Windows logs in?", False):
-            subprocess.run(
-                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_script), "-InstallStartup"]
-            )
-        if _prompt_bool("Start Jarvis now?", True):
-            if ps_script.exists():
-                subprocess.run(
-                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_script), "-Background"]
-                )
-            else:
-                console.print("[cyan]Run `jarvis` anytime to launch![/]")
+        from jarvis.service import register_task, start_background
+
+        if _prompt_bool("Enable auto-start when Windows logs in?", True):
+            ok, msg = register_task(app_dir)
+            _rail_note("Auto-start", msg, ok=ok)
+        if _prompt_bool("Start Jarvis now (runs in background even if you close this terminal)?", True):
+            with console.status("[cyan]Starting Jarvis background service...[/]", spinner="dots"):
+                ok, msg = start_background(app_dir, restart=True)
+            _rail_note("Service", msg, ok=ok)
+            if ok:
+                console.print(f"[dim]   Logs: {app_dir / 'jarvis.log'}[/]")
+                console.print("[dim]   Manage anytime with: `jarvis status` · `jarvis stop` · `jarvis background`[/]")
 
     console.print(f"\n[bold green]└  Ready![/] Say [bold]'{wake_model.title()}'[/] anytime.\n")
     return 0

@@ -18,9 +18,10 @@ def _print_help() -> None:
         "  jarvis setup        Interactive setup wizard (wake word, API key, hotkeys, muse-cli)\n"
         "  jarvis doctor       Run full Feynman-style diagnostics (API, audio, muse-cli)\n"
         "  jarvis start        Start Jarvis in foreground\n"
-        "  jarvis background   Start Jarvis silently in background (Windows Task Scheduler)\n"
+        "  jarvis background   Start Jarvis silently in background (survives closing terminal)\n"
         "  jarvis status       Check running status & auto-start\n"
         "  jarvis stop         Stop background Jarvis\n"
+        "  jarvis autostart    Enable Windows login auto-start\n"
         "  jarvis check        Verify keys, audio devices & muse-cli\n"
         "  jarvis demo         Preview the Siri-style top-center overlay\n"
         "  jarvis devices      List audio input/output devices\n"
@@ -59,17 +60,30 @@ def main(argv: list[str] | None = None) -> int:
         if cmd == "":
             return 0
 
-    ps_script = app_dir / "start_jarvis.ps1"
-    if cmd in {"background", "status", "stop", "autostart"} and sys.platform == "win32" and ps_script.exists():
-        flag_map = {
-            "background": "-Background",
-            "status": "-Status",
-            "stop": "-Stop",
-            "autostart": "-InstallStartup",
-        }
-        return subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_script), flag_map[cmd]]
-        ).returncode
+    if cmd in {"background", "status", "stop", "autostart", "uninstall-autostart"}:
+        from jarvis.service import get_status, register_task, start_background, stop_background, unregister_task
+
+        if cmd == "background":
+            ok, msg = start_background(app_dir, restart=True)
+            print(msg)
+            return 0 if ok else 1
+        if cmd == "stop":
+            ok, msg = stop_background(app_dir)
+            print(msg)
+            return 0 if ok else 1
+        if cmd == "autostart":
+            ok, msg = register_task(app_dir)
+            print(msg)
+            return 0 if ok else 1
+        if cmd == "uninstall-autostart":
+            ok, msg = unregister_task()
+            print(msg)
+            return 0 if ok else 1
+        pid, task_state = get_status(app_dir)
+        print(f"Status    : {'RUNNING (PID=' + str(pid) + ')' if pid else 'STOPPED'}")
+        print(f"Auto-start: {task_state}")
+        print(f"Config dir: {app_dir}")
+        return 0
 
     # Forward remaining commands to main.py logic
     import main as app_main
@@ -81,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
         "start": [],
         "": [],
     }
-    sys.argv = ["jarvis", *(fwd_map[cmd] if cmd in fwd_map else args)]
+    sys.argv = ["jarvis", *(fwd_map[cmd] + args[1:] if cmd in fwd_map else args)]
     return app_main.main()
 
 
