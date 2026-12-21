@@ -1,11 +1,12 @@
 <div align="center">
 
-# Muse-Native-Live (Jarvis)
+# Jarvis (Muse-Native-Live) — Always-On muse.ai Voice Assistant
 
-**An always-on, Siri/Alexa-style Windows voice assistant powered by your personal [muse.ai](https://muse.ai) account and Gemini Live STT/TTS.**
+**An always-on, Siri/Alexa-style Jarvis voice assistant for Windows powered by your personal [muse.ai](https://muse.ai) account and Gemini Live STT/TTS.**
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://python.org)
 [![Platform Windows](https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows&logoColor=white)](#quickstart)
+[![License MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Tests](https://img.shields.io/badge/Tests-72%20passing-22c55e)](#development)
 
 [Quickstart](#quickstart) · [Capabilities](#capabilities) · [CLI Reference](#cli-reference) · [Architecture](#architecture) · [Configuration](#configuration)

@@ -1,0 +1,45 @@
+# Jarvis (Muse-Native-Live) — Complete Documentation for AI Agents
+
+> Always-on, Siri/Alexa-style Jarvis voice assistant for Windows powered by your personal muse.ai account (via muse-cli), Gemini 3.5 Transcribe Live STT, Gemini 3.8 Flash TTS, offline Vosk custom wake word, and a click-through PyQt6 Siri-style top-center overlay.
+
+Repository: https://github.com/jadhavJester/Muse-Native-Live
+License: MIT
+Python: >= 3.10 (Windows 10/11)
+
+## Summary
+
+Jarvis (Muse-Native-Live) bridges live voice interaction on Windows directly to a user's existing personal **muse.ai** account and automations. Gemini models act strictly as the speech-to-text, text-to-speech, and multilingual stop-intent layer, while **muse.ai** executes all reasoning, memory, Gmail/GitHub/LinkedIn/Drive connectors, and scheduled tasks. Common local desktop commands (YouTube playback, Spotify, media/volume keys, opening apps/settings, countdown timers, screenshots, battery, time/date) run locally in milliseconds.
+
+## Installation
+
+### Windows One-Line Installer
+```powershell
+irm https://raw.githubusercontent.com/jadhavJester/Muse-Native-Live/main/install.ps1 | iex
+```
+
+### Python CLI Package
+```powershell
+pip install git+https://github.com/jadhavJester/Muse-Native-Live.git
+jarvis setup
+```
+
+## CLI Commands
+
+- `jarvis` — Start Jarvis (runs `jarvis setup` automatically on first run)
+- `jarvis setup` — Interactive Feynman-style CLI wizard (Vosk/openWakeWord wake word, `GEMINI_API_KEY` validation, TTS voice, 85+ language STT, custom stop/send hotkeys, `muse-cli` install & `auth export`, Windows Task Scheduler auto-start)
+- `jarvis doctor` — Diagnostic table checking `.env`, Audio I/O, Gemini API key, `muse-cli` connection, wake-word cache, hotkeys, and background service
+- `jarvis background` — Start/restart Jarvis detached via Windows Task Scheduler (`pythonw.exe`)
+- `jarvis status` — Check running PID, auto-start state, and config dir
+- `jarvis stop` — Stop background service
+- `jarvis autostart` / `jarvis uninstall-autostart` — Enable/disable Windows login auto-start
+- `jarvis demo` — Preview the PyQt6 Siri-style top-center overlay
+- `jarvis devices` — List audio input/output devices
+
+## Key Capabilities
+
+1. **Offline Custom Wake Word (`jarvis/wake_word.py`):** Uses Vosk (`vosk-model-small-en-us-0.15`) for any single-word trigger (`jarvis`, `friday`, `alfred`, `nova`, etc.) or `openWakeWord` (`hey_jarvis`, `alexa`, `hey_mycroft`).
+2. **Siri-Style Top-Center Overlay (`jarvis/overlay.py`):** Borderless, translucent, click-through PyQt6 pill below the webcam (`60 FPS`), hidden when idle, displaying live user interim transcripts and progressive Muse captions.
+3. **Personal muse.ai Engine (`jarvis/muse_bridge.py`):** Calls `muse-cli` over Noise-XX WebSocket and automatically polls `muse-cli history` by `seq` when Muse sends an in-progress acknowledgement (e.g. "On it, sir...") so final results are also spoken aloud.
+4. **Multilingual STT & Mid-TTS Stop (`jarvis/gemini_stt.py`, `jarvis/stop_intent.py`, `jarvis/hotkey.py`):** Auto-detects 85+ languages via `gemini-3.5-transcribe-live`. Supports `Enter` quick-send while listening and `Ctrl+Alt+X` or voice stop commands in any language mid-TTS, mid-thinking, or mid-listening.
+5. **Resilient TTS (`jarvis/gemini_tts.py`):** Prioritizes `gemini-3.8-flash-lite-tts` and rotates across `gemini-3.8-flash-tts`, `gemini-3.1-flash-tts-preview`, `gemini-2.5-flash-preview-tts`, `gemini-2.5-pro-preview-tts`, plus dynamic discovery, with pipelined `edge-tts` fallback when daily quotas exhaust.
+6. **Alexa-Style Local Windows Control (`jarvis/local_actions.py`):** Plays YouTube videos directly, opens Spotify/apps/Windows settings, controls volume & media keys, runs countdown timers with voice alerts, takes screenshots, and reports time/date/battery.
