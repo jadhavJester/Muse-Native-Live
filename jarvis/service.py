@@ -86,8 +86,9 @@ def register_task(app_dir: Path | None = None) -> tuple[bool, str]:
 
     d = app_dir or get_app_dir()
     pyw = _pythonw_executable()
+    env_file = d / ".env"
     log_file = d / "jarvis.log"
-    args = f'-m jarvis.cli start --log-file "{log_file}"'
+    args = f'-m jarvis.cli start --env "{env_file}" --log-file "{log_file}"'
 
     def _q(s: str) -> str:
         return s.replace("'", "''")

@@ -56,6 +56,17 @@ Write-Host "Installing dependencies..." -ForegroundColor Cyan
 & $VenvPython -m pip install --upgrade pip
 & $VenvPython -m pip install -e $InstallRoot
 
+# 4b. Add venv Scripts folder to User PATH so `jarvis` works in any terminal
+$VenvScripts = Join-Path $InstallRoot ".venv\Scripts"
+$userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
+if (-not $userPath) { $userPath = "" }
+if ($userPath.Split(";") -notcontains $VenvScripts) {
+    $newPath = if ($userPath) { "$userPath;$VenvScripts" } else { $VenvScripts }
+    [System.Environment]::SetEnvironmentVariable("Path", $newPath, "User")
+    $env:Path = "$env:Path;$VenvScripts"
+    Write-Host "Added $VenvScripts to your User PATH." -ForegroundColor Green
+}
+
 # 5. Launch interactive CLI setup wizard
 Write-Host ""
 Write-Host "Launching interactive setup wizard..." -ForegroundColor Green

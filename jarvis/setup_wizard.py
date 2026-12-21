@@ -497,6 +497,7 @@ def run_setup_wizard(env_path: Path | None = None) -> int:
             _rail_note("Service", msg, ok=ok)
             if ok:
                 console.print(f"[dim]   Logs: {app_dir / 'jarvis.log'}[/]")
+                console.print("[dim]   You can safely close this terminal — Jarvis stays running in the background.[/]")
                 console.print("[dim]   Manage anytime with: `jarvis status` · `jarvis stop` · `jarvis background`[/]")
 
     console.print(f"\n[bold green]└  Ready![/] Say [bold]'{wake_model.title()}'[/] anytime.\n")
@@ -568,6 +569,16 @@ def run_doctor() -> int:
         _row("Hotkeys", True, f"stop={settings.stop_hotkey or 'off'}, send={settings.finish_hotkey or 'off'}")
     except ValueError as exc:
         _row("Hotkeys", False, str(exc))
+
+    if sys.platform == "win32":
+        from jarvis.service import get_status
+
+        pid, task_state = get_status(app_dir)
+        _row(
+            "Background Service",
+            True,
+            f"{'RUNNING (PID=' + str(pid) + ')' if pid else 'STOPPED'} | Auto-start: {task_state}",
+        )
 
     console.print()
     console.print(table)
