@@ -40,16 +40,60 @@ def _prompt_bool(label: str, default: bool = True) -> bool:
     return raw in {"y", "yes", "1", "true", "on"}
 
 
-def _prompt_hotkey(label: str, default: str) -> str:
+def _prompt_mcq(
+    label: str,
+    choices: list[tuple[str, str]],
+    default_value: str | None = None,
+    allow_custom: bool = True,
+    custom_label: str = "Enter custom value",
+) -> str:
+    """Display a numbered MCQ menu with (Recommended) default and optional custom entry."""
+    default_idx = 0
+    if default_value is not None:
+        for idx, (val, _) in enumerate(choices):
+            if val == default_value:
+                default_idx = idx
+                break
+
+    print(f"  {Fore.CYAN}{label}:{Style.RESET_ALL}")
+    for idx, (_, desc) in enumerate(choices, start=1):
+        marker = f"{Fore.GREEN}*{Style.RESET_ALL}" if (idx - 1) == default_idx else " "
+        print(f"   {marker} {idx}) {desc}")
+    custom_num = len(choices) + 1
+    if allow_custom:
+        print(f"     {custom_num}) Custom...")
+
     while True:
-        val = _prompt(label, default=default)
-        if val.lower() in {"none", "off", "disable"}:
+        raw = input(f"  Choose [1-{custom_num if allow_custom else len(choices)}] (default {default_idx + 1}): ").strip()
+        if not raw:
+            return choices[default_idx][0]
+        if raw.isdigit():
+            pick = int(raw)
+            if 1 <= pick <= len(choices):
+                return choices[pick - 1][0]
+            if allow_custom and pick == custom_num:
+                val = input(f"  {Fore.CYAN}{custom_label}{Style.RESET_ALL}: ").strip()
+                if val:
+                    return val
+        print(f"  {Fore.RED}Please enter a number from 1 to {custom_num if allow_custom else len(choices)}.{Style.RESET_ALL}")
+
+
+def _prompt_hotkey_mcq(label: str, choices: list[tuple[str, str]], default_value: str) -> str:
+    while True:
+        picked = _prompt_mcq(
+            label,
+            [*choices, ("", "Disable")],
+            default_value=default_value,
+            allow_custom=True,
+            custom_label="Custom hotkey (e.g. ctrl+alt+x, alt+s, f9)",
+        )
+        if picked == "":
             return ""
         try:
-            parse_hotkey(val)
-            return val.lower()
+            parse_hotkey(picked)
+            return picked.lower()
         except ValueError as exc:
-            print(f"{Fore.RED}Invalid hotkey ({exc}). Example: ctrl+alt+x, alt+s, enter, f9{Style.RESET_ALL}")
+            print(f"  {Fore.RED}Invalid hotkey ({exc}). Try again.{Style.RESET_ALL}")
 
 
 def _validate_gemini_key(api_key: str) -> tuple[bool, str]:
@@ -165,10 +209,40 @@ def run_setup_wizard(env_path: Path | None = None) -> int:
 
     # 2. Custom wake word
     print(f"\n{Fore.CYAN}[2/5] Wake Word{Style.RESET_ALL}")
-    print("  Use any word/phrase with Vosk (e.g. 'jarvis', 'friday', 'computer', 'nova')")
-    wake_engine = _prompt("  Wake-word engine (vosk / openwakeword)", existing.get("WAKE_WORD_ENGINE", "vosk")).lower()
-    default_phrase = existing.get("WAKE_WORD_MODEL", "jarvis" if wake_engine == "vosk" else "hey_jarvis")
-    wake_model = _prompt("  Custom wake word", default_phrase).lower()
+    wake_engine = _prompt_mcq(
+        "Wake-word engine",
+        [
+            ("vosk", "Vosk (Recommended — 100% offline, supports any single word like 'jarvis')"),
+            ("openwakeword", "openWakeWord (pre-trained 'hey_jarvis', 'alexa', 'hey_mycroft')"),
+        ],
+        default_value=existing.get("WAKE_WORD_ENGINE", "vosk").lower(),
+        allow_custom=False,
+    )
+    if wake_engine == "vosk":
+        wake_model = _prompt_mcq(
+            "Wake word",
+            [
+                ("jarvis", "jarvis (Recommended)"),
+                ("friday", "friday"),
+                ("nova", "nova"),
+                ("computer", "computer"),
+            ],
+            default_value=existing.get("WAKE_WORD_MODEL", "jarvis").lower(),
+            allow_custom=True,
+            custom_label="Enter custom wake word",
+        ).lower()
+    else:
+        wake_model = _prompt_mcq(
+            "Wake-word model",
+            [
+                ("hey_jarvis", "hey_jarvis (Recommended)"),
+                ("alexa", "alexa"),
+                ("hey_mycroft", "hey_mycroft"),
+            ],
+            default_value=existing.get("WAKE_WORD_MODEL", "hey_jarvis").lower(),
+            allow_custom=True,
+            custom_label="Enter custom openWakeWord model",
+        ).lower()
 
     if wake_engine == "vosk":
         try:
@@ -202,21 +276,50 @@ def run_setup_wizard(env_path: Path | None = None) -> int:
         else:
             break
 
-    tts_voice = _prompt("  Gemini TTS voice (Fenrir / Kore / Aoede / Puck)", existing.get("GEMINI_TTS_VOICE", "Fenrir"))
-    stt_langs = _prompt(
-        "  STT languages (leave blank for 85+ auto-detect, or e.g. en-US)",
-        existing.get("GEMINI_STT_LANGUAGES", ""),
+    tts_voice = _prompt_mcq(
+        "Gemini TTS voice",
+        [
+            ("Fenrir", "Fenrir (Recommended — deep, crisp Jarvis-style male)"),
+            ("Charon", "Charon (calm, informative male)"),
+            ("Puck", "Puck (upbeat, energetic)"),
+            ("Kore", "Kore (clear, natural female)"),
+            ("Aoede", "Aoede (warm, conversational female)"),
+        ],
+        default_value=existing.get("GEMINI_TTS_VOICE", "Fenrir"),
+        allow_custom=True,
+        custom_label="Enter Gemini voice name",
+    )
+    stt_langs = _prompt_mcq(
+        "Speech recognition languages",
+        [
+            ("", "Auto-detect 85+ languages (Recommended — English, Hindi, Hinglish, etc.)"),
+            ("en-US", "English only (en-US)"),
+            ("en-US,hi-IN", "English + Hindi (en-US,hi-IN)"),
+        ],
+        default_value=existing.get("GEMINI_STT_LANGUAGES", ""),
+        allow_custom=True,
+        custom_label="Comma-separated BCP-47 codes (e.g. en-US,es-ES)",
     )
 
     # 4. Custom hotkeys
     print(f"\n{Fore.CYAN}[4/5] Custom Hotkeys{Style.RESET_ALL}")
-    stop_hotkey = _prompt_hotkey(
-        "  Global STOP hotkey (cancels listening/thinking/TTS, or 'off')",
-        existing.get("STOP_HOTKEY", "ctrl+alt+x"),
+    stop_hotkey = _prompt_hotkey_mcq(
+        "Global STOP hotkey (cancels listening, thinking, or TTS anytime)",
+        [
+            ("ctrl+alt+x", "Ctrl + Alt + X (Recommended — avoids app conflicts)"),
+            ("ctrl+shift+q", "Ctrl + Shift + Q"),
+            ("alt+shift+x", "Alt + Shift + X"),
+            ("f9", "F9"),
+        ],
+        default_value=existing.get("STOP_HOTKEY", "ctrl+alt+x"),
     )
-    finish_hotkey = _prompt_hotkey(
-        "  Quick-SEND hotkey while listening (or 'off')",
-        existing.get("FINISH_HOTKEY", "enter"),
+    finish_hotkey = _prompt_hotkey_mcq(
+        "Quick-SEND hotkey (active only while listening to send immediately)",
+        [
+            ("enter", "Enter (Recommended — ignore background voices & send now)"),
+            ("space", "Space"),
+        ],
+        default_value=existing.get("FINISH_HOTKEY", "enter"),
     )
 
     # 5. Overlay & auto-start
@@ -225,9 +328,16 @@ def run_setup_wizard(env_path: Path | None = None) -> int:
         "  Enable Siri-style top-center overlay below camera?",
         existing.get("ENABLE_OVERLAY", "true").lower() != "false",
     )
-    followup = _prompt(
-        "  Follow-up listening window in seconds (0 to disable)",
-        existing.get("FOLLOWUP_WINDOW_SECONDS", "4.0"),
+    followup = _prompt_mcq(
+        "Follow-up listening window after Jarvis replies",
+        [
+            ("4.0", "4.0 seconds (Recommended — natural follow-ups without repeating wake word)"),
+            ("0.0", "0 seconds (hide immediately after every reply)"),
+            ("6.0", "6.0 seconds"),
+        ],
+        default_value=existing.get("FOLLOWUP_WINDOW_SECONDS", "4.0"),
+        allow_custom=True,
+        custom_label="Follow-up window in seconds",
     )
 
     updates = {

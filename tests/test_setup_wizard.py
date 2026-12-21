@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from jarvis.cli import main as cli_main
-from jarvis.setup_wizard import write_env_file
+from jarvis.setup_wizard import _prompt_mcq, write_env_file
 
 
 def test_write_env_file_creates_and_preserves_comments(tmp_path: Path):
@@ -34,3 +34,19 @@ def test_cli_help_exits_zero(capsys):
     assert rc == 0
     captured = capsys.readouterr()
     assert "jarvis setup" in captured.out
+
+
+def test_prompt_mcq_default_and_custom(monkeypatch):
+    choices = [("jarvis", "jarvis (Recommended)"), ("friday", "friday")]
+    # Empty input selects Recommended default
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    assert _prompt_mcq("Wake word", choices) == "jarvis"
+
+    # Picking option 2 returns 'friday'
+    monkeypatch.setattr("builtins.input", lambda _: "2")
+    assert _prompt_mcq("Wake word", choices) == "friday"
+
+    # Picking Custom (3) then typing custom value
+    answers = iter(["3", "nova"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    assert _prompt_mcq("Wake word", choices, allow_custom=True) == "nova"
