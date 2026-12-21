@@ -209,13 +209,15 @@ def run_setup_wizard(env_path: Path | None = None) -> int:
 
     # 2. Custom wake word
     print(f"\n{Fore.CYAN}[2/5] Wake Word{Style.RESET_ALL}")
+    raw_engine = existing.get("WAKE_WORD_ENGINE", "vosk").lower()
+    default_engine = raw_engine if raw_engine in {"vosk", "openwakeword"} else "vosk"
     wake_engine = _prompt_mcq(
         "Wake-word engine",
         [
             ("vosk", "Vosk (Recommended — 100% offline, supports any single word like 'jarvis')"),
             ("openwakeword", "openWakeWord (pre-trained 'hey_jarvis', 'alexa', 'hey_mycroft')"),
         ],
-        default_value=existing.get("WAKE_WORD_ENGINE", "vosk").lower(),
+        default_value=default_engine,
         allow_custom=False,
     )
     if wake_engine == "vosk":

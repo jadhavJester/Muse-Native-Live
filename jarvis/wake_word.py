@@ -172,18 +172,20 @@ class WakeWordDetector:
 def create_wake_detector(settings: Settings) -> VoskWakeWordDetector | WakeWordDetector:
     """Create the configured offline wake-word detector."""
     engine = settings.wake_word_engine.strip().lower()
-    if engine == "vosk":
-        return VoskWakeWordDetector(
-            phrase=settings.wake_word_model.replace("_", " "),
-            sample_rate=settings.input_sample_rate,
-            cooldown_seconds=settings.wake_word_cooldown_seconds,
-        )
     if engine == "openwakeword":
         return WakeWordDetector(
             model_name=settings.wake_word_model,
             threshold=settings.wake_word_threshold,
             cooldown_seconds=settings.wake_word_cooldown_seconds,
         )
-    raise ValueError(
-        f"Unknown WAKE_WORD_ENGINE='{settings.wake_word_engine}'. Expected 'vosk' or 'openwakeword'."
+    if engine != "vosk":
+        log.warning(
+            "Unknown WAKE_WORD_ENGINE=%r; falling back to 'vosk' with phrase %r.",
+            settings.wake_word_engine,
+            settings.wake_word_model,
+        )
+    return VoskWakeWordDetector(
+        phrase=settings.wake_word_model.replace("_", " "),
+        sample_rate=settings.input_sample_rate,
+        cooldown_seconds=settings.wake_word_cooldown_seconds,
     )
