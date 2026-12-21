@@ -50,8 +50,6 @@ jarvis doctor
 
 ### Interactive CLI Setup (`jarvis setup`)
 
-![Jarvis Setup Wizard — Wake Word Selection](assets/setup-wizard.jpg)
-
 ![Jarvis Setup Complete — Summary & Auto-Start](assets/setup-complete.jpg)
 
 ---
